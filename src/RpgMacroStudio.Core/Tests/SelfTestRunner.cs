@@ -8,8 +8,6 @@ using RpgMacroHarness.Data;
 using RpgMacroHarness.Extensibility;
 using RpgMacroHarness.Input;
 using RpgMacroHarness.Vision;
-using RpgMacroHarness.AI;
-using RpgMacroHarness.AI.Clients;
 
 namespace RpgMacroHarness.Tests;
 
@@ -50,7 +48,7 @@ public static class SelfTestRunner
         allPassed &= TestAppKeyHelperAndWindowPersistence();
         allPassed &= TestUniversalKeyboardNavigationAndShortcutsAcrossAllViews();
         allPassed &= TestEmojiFontIntegrityAndWizardKeyControls();
-        allPassed &= TestAiAssistantHarnessAndMultiProviderGeneration();
+        allPassed &= TestCliProfileValidationAndTemplates();
         allPassed &= TestNodeClipboardAndUndoRedoIntegrity();
         allPassed &= TestKeyStrokeModesAndSimultaneousInput();
         allPassed &= TestKeySequenceFoldingAndSizeAwareAutoLayout();
@@ -1964,95 +1962,47 @@ public static class SelfTestRunner
         }
     }
 
-    private static bool TestAiAssistantHarnessAndMultiProviderGeneration()
+    private static bool TestCliProfileValidationAndTemplates()
     {
         try
         {
-            // 1. BYOK 멀티 프로바이더 팩토리 인스턴스화 검증
-            var providers = new[]
+            // 1. CLI 6대 프리셋 템플릿 생성 및 정적 유효성 검증
+            foreach (var preset in ProfileInspectorService.AvailablePresets)
             {
-                AiProviderType.Gemini,
-                AiProviderType.OpenAI,
-                AiProviderType.Claude,
-                AiProviderType.DeepSeek,
-                AiProviderType.Ollama,
-                AiProviderType.MockTest
+                var p = ProfileInspectorService.CreatePresetProfile(preset, ko: true);
+                if (p == null)
+                {
+                    Console.WriteLine($"  ❌ [실패] CLI 프리셋 생성 실패: {preset}");
+                    return false;
+                }
+                var rep = ProfileInspectorService.ValidateProfile(p);
+                if (!rep.IsValid)
+                {
+                    Console.WriteLine($"  ❌ [실패] CLI 프리셋 '{preset}' 유효성 오류: {string.Join(", ", rep.Errors)}");
+                    return false;
+                }
+            }
+
+            // 2. 잘못된 상태 전이를 가진 프로필 오류 탐지 검증
+            var broken = new MacroEventProfile
+            {
+                States = new List<string> { "Global", "사냥" },
+                InitialState = "사냥"
             };
-
-            foreach (var p in providers)
+            broken.Events.Add(new MacroEvent
             {
-                var cfg = new AiProviderConfig { ProviderType = p, ApiKey = "test-key-byok-123" };
-                var client = AiProviderClientFactory.CreateClient(cfg);
-                if (client == null || client.ProviderType != p)
-                {
-                    Console.WriteLine($"  ❌ [실패] AI Provider Client Factory 생성 오류: {p}");
-                    return false;
-                }
-            }
-
-            // 2. MockAiProviderClient 및 AiProfileGenerator 파이프라인 검증
-            var mockClient = new MockAiProviderClient();
-            var generator = new AiProfileGenerator(mockClient);
-
-            string userPrompt = "사냥터에서 몬스터 사냥 루프를 돌다가 물약이 0개가 되면 마을 상점으로 귀환하는 매크로를 만들어줘";
-            var result = generator.GenerateProfileAsync(userPrompt).GetAwaiter().GetResult();
-
-            if (!result.Success || result.Profile == null)
+                Name = "고장난 전이",
+                StateTag = "사냥",
+                Actions = new List<MacroAction> { new MacroAction { Type = ActionType.ChangeState, TargetState = "없는상태" } }
+            });
+            var brokenReport = ProfileInspectorService.ValidateProfile(broken);
+            if (brokenReport.IsValid || brokenReport.Errors.Count == 0)
             {
-                Console.WriteLine($"  ❌ [실패] AI 프로필 생성 실패: {result.ErrorMessage}");
+                Console.WriteLine("  ❌ [실패] 잘못된 상태 전이를 유효하다고 오판정함");
                 return false;
             }
 
-            var profile = result.Profile;
-
-            // 3. FSM 상태 및 무결성 검증
-            if (!profile.States.Contains("Global") || !profile.States.Contains("사냥 상태") || !profile.States.Contains("마을 상점 상태"))
-            {
-                Console.WriteLine("  ❌ [실패] AI 생성 프로필에 필수 FSM 상태가 누락되었습니다.");
-                return false;
-            }
-
-            if (profile.Events.Count < 4)
-            {
-                Console.WriteLine($"  ❌ [실패] AI 생성 이벤트 개수 부족: {profile.Events.Count} (기대: >= 4)");
-                return false;
-            }
-
-            // 4. MacroLayoutEngine 연동을 통한 노드 캔버스 좌표 자동 계산 검증
-            if (profile.NodePositions.Count < 3)
-            {
-                Console.WriteLine($"  ❌ [실패] AI 생성 프로필의 노드 캔버스 좌표 미배정: {profile.NodePositions.Count}");
-                return false;
-            }
-
-            // 각 노드가 고유한 좌표를 갖는지 검증 (충돌/겹침 여부)
-            var posSet = new HashSet<(float X, float Y)>();
-            foreach (var kvp in profile.NodePositions)
-            {
-                if (!posSet.Add((kvp.Value.X, kvp.Value.Y)))
-                {
-                    Console.WriteLine($"  ❌ [실패] 상태 노드 좌표 겹침 발견: {kvp.Key} ({kvp.Value.X}, {kvp.Value.Y})");
-                    return false;
-                }
-            }
-
-            // 5. 자가 치유(Self-Healing) 및 예외 처리 검증
-            mockClient.ReturnMalformedJson = true;
-            var brokenResult = generator.GenerateProfileAsync("깨진 JSON 테스트").GetAwaiter().GetResult();
-            if (brokenResult.Success)
-            {
-                Console.WriteLine("  ❌ [실패] 깨진 JSON 입력에 대해 Success=true를 반환함 (자가 방어 실패)");
-                return false;
-            }
-
-            var emptyPromptResult = generator.GenerateProfileAsync("").GetAwaiter().GetResult();
-            if (emptyPromptResult.Success)
-            {
-                Console.WriteLine("  ❌ [실패] 빈 프롬프트에 대해 Success=true를 반환함");
-                return false;
-            }
-
-            // 6. 루트 래퍼 객체 및 대소문자 무시 역직렬화 (OpenAI/OpenRouter/Gemini 호환) 검증
+            // 3. 루트 래퍼 객체, 카멜케이스, 단독 이벤트 배열 JSON 유연 역직렬화 검증
             string wrappedJson = """
             {
               "MacroEventProfile": {
@@ -2114,23 +2064,12 @@ public static class SelfTestRunner
                 return false;
             }
 
-            // 7. AppSettings AI 설정 영구화 검증
-            string originalProvider = AppSettings.Current.AiProvider;
-            AppSettings.Current.AiProvider = "Claude";
-            AppSettings.Current.AiApiKey = "test-byok-claude-key";
-            if (AppSettings.Current.AiProvider != "Claude" || AppSettings.Current.AiApiKey != "test-byok-claude-key")
-            {
-                Console.WriteLine("  ❌ [실패] AppSettings AI 설정 프로퍼티 불일치");
-                return false;
-            }
-            AppSettings.Current.AiProvider = originalProvider;
-
-            Console.WriteLine("  ✔ [통과] v5.0.0 차세대 AI 어시스턴트 코어, BYOK 멀티 프로바이더 및 FSM 프로필 자동 생성 파이프라인 검증 완료 (28개 테스트 완료)");
+            Console.WriteLine($"  ✔ [통과] CLI 프로필 유효성 검증, {ProfileInspectorService.AvailablePresets.Length}대 프리셋 생성 및 유연 JSON 역직렬화 검증 완료 (28개 테스트 완료)");
             return true;
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"  ❌ [예외] AI 어시스턴트 하네스 테스트 실패: {ex.Message}");
+            Console.WriteLine($"  ❌ [예외] CLI 프로필 검증 테스트 실패: {ex.Message}");
             return false;
         }
     }

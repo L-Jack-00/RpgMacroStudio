@@ -821,8 +821,8 @@ public partial class MainForm
         _toolbarToolTip.SetToolTip(_btnAutoLayout, Localization.IsKorean ? "노드 자동 정렬" : "Auto Layout Nodes");
         _btnTemplateWizard.Text = "✨";
         _toolbarToolTip.SetToolTip(_btnTemplateWizard, Localization.IsKorean ? "도우미 마법사 (실전 템플릿 간이 생성)" : "Helper Wizard");
-        _btnAiAssistant.Text = "🧠";
-        _toolbarToolTip.SetToolTip(_btnAiAssistant, Localization.IsKorean ? "AI 매크로 어시스턴트 (자연어 자동 생성)" : "AI Macro Assistant");
+        _btnPlayerAnchor.Text = "🧭";
+        _toolbarToolTip.SetToolTip(_btnPlayerAnchor, Localization.Get("TooltipPlayerAnchor"));
         _btnSettings.Text = "⚙️";
         _toolbarToolTip.SetToolTip(_btnSettings, Localization.IsKorean ? "프로그램 환경설정 및 패치노트" : "Settings & Patch Notes");
         if (_btnToggleInspector != null)
@@ -1208,9 +1208,6 @@ public partial class MainForm
         {
             StyleFlatBtn(_btnTemplateWizard, isDark ? Color.FromArgb(41, 128, 185) : Color.FromArgb(52, 152, 219), Color.White, btnBorder);
         }
-
-        // AI 어시스턴트 버튼은 신비로운 퍼플 톤으로 포인트를 주어 시각적 인지성 극대화
-        StyleFlatBtn(_btnAiAssistant, isDark ? Color.FromArgb(142, 68, 173) : Color.FromArgb(155, 89, 182), Color.White, btnBorder);
 
         _splitMain.BackColor = isDark ? Color.FromArgb(28, 36, 50) : Color.FromArgb(220, 224, 230);
         UpdateUndoRedoButtons();

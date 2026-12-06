@@ -30,10 +30,11 @@ public static class VersionInfo
         new VersionChangeEntry(
             "5.5.0-test",
             "2026-12-06",
-            "v5.5.0-test 목표까지 이동(실시간 시각 추적), 캐릭터 기준점 설정 및 사거리 미리보기",
-            "v5.5.0-test Move Until Reached (Visual Target Tracking), Player Anchor & Range Preview",
+            "v5.5.0-test 목표까지 이동(시각 추적), 캐릭터 기준점, 사거리 미리보기 및 네이티브 CLI(rpgmacro) 탑재",
+            "v5.5.0-test Move Until Reached (Visual Tracking), Player Anchor, Range Preview & Native CLI (rpgmacro)",
             new List<string>
             {
+                "[네이티브 CLI 버전 (rpgmacro) 신규 탑재 및 내장 AI 어시스턴트 제거] 무거운 내장 AI 어시스턴트 UI를 과감히 제거하고, RpgMacroStudio.Core 엔진을 공유하는 초경량 CLI(rpgmacro run / inspect / scan / init / test)를 추가하여 터미널·배치 스크립트·외부 도구에서 직접 실행 및 진단할 수 있습니다.",
                 "[목표까지 이동 (MoveUntilReached) 통합 노드] 몬스터 이미지를 화면에서 직접 캡처(다중 등록 및 좌우 반전 포함)하면, 사거리 이내에 도달할 때까지 방향키를 자연스럽게 누름 유지하고 도달 즉시 키를 해제한 뒤 공격을 이어가는 실시간 추적 행동을 추가했습니다.",
                 "[캐릭터 기준점(Anchor) 1회 설정] 상단 툴바(🧭)에서 화면 중앙 고정, 캐릭터 마커/닉네임 이미지 추적, 고정 좌표 3가지 방식 중 하나를 프로필 공통 기준으로 간편하게 설정할 수 있습니다.",
                 "[실시간 사거리 & 감지 미리보기 오버레이] 현재 게임 화면 위에 기준점(파란 십자선), 도달 사거리 원(초록 원), 같은 층(Y축) 허용 밴드, 복수 감지 후보와 최종 추적 화살표를 겹쳐 보며 슬라이더로 사거리를 직관적으로 조절할 수 있습니다.",
@@ -42,6 +43,7 @@ public static class VersionInfo
             },
             new List<string>
             {
+                "[Native CLI Edition (rpgmacro) & Built-in AI Assistant Removal] Removed the legacy in-app AI Assistant UI and introduced a lightweight CLI frontend (rpgmacro run / inspect / scan / init / test) sharing RpgMacroStudio.Core for headless automation and diagnostics.",
                 "[Move Until Reached Composite Action] Capture one or more target images directly from the screen (with horizontal flip support) to continuously hold movement keys until within stop range, cleanly releasing keys upon arrival before executing follow-up attacks.",
                 "[Profile Player Anchor Setup] Configure your character position origin once from the top toolbar (🧭) via Screen Center Fixed, Character Marker Image Tracking, or Fixed Coordinates.",
                 "[Interactive Range & Detection Preview Overlay] Inspect the live screen with blue player crosshair, adjustable green stop-range circle, same-platform Y-band, and multi-target candidate overlays using a real-time range slider.",

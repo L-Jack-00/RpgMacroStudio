@@ -562,7 +562,7 @@ def check_unified_project(base_dir):
     fixed_dialog_files = [
         "GetStartedDialog.cs", "TemplateWizardDialog.cs", "SettingsForm.cs",
         "EventEditDialog.cs", "TriggerEditDialog.cs", "ActionEditDialog.cs", "ChangelogDialog.cs",
-        "AiApplyOptionDialog.cs", "PlayerAnchorDialog.cs", "TrackingPreviewDialog.cs"
+        "PlayerAnchorDialog.cs", "TrackingPreviewDialog.cs"
     ]
     for df in fixed_dialog_files:
         df_path = os.path.join(src_dir, "RpgMacroStudio", "UI", df)

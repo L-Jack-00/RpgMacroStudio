@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+
+    <AssemblyName>rpgmacro</AssemblyName>
+    <AssemblyTitle>RPG 매크로 스튜디오 CLI</AssemblyTitle>
+    <Product>RPG 매크로 스튜디오 (RPG Macro Studio CLI)</Product>
+    <Description>RpgMacroStudio.Core 기반 초경량 헤드리스 커맨드라인 인터페이스</Description>
+    <Company>L. Jack</Company>
+    <Authors>L. Jack</Authors>
+    <Copyright>Copyright © 2026 L. Jack. All rights reserved.</Copyright>
+
+    <Version>5.5.0-test</Version>
+    <AssemblyVersion>5.5.0</AssemblyVersion>
+    <FileVersion>5.5.0</FileVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RpgMacroStudio.Core\RpgMacroStudio.Core.csproj" />
+  </ItemGroup>
+
+</Project>

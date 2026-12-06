@@ -49,7 +49,7 @@ internal static class Program
             success &= TestInspectorLayout();
             success &= TestClassicViewLayout();
             success &= TestSettingsFormLayout();
-            success &= TestAiAssistantDialogLayout();
+            success &= TestTargetTrackingDialogsLayout();
             success &= TestDarkThemeAndScrollbarIntegrity();
             Environment.Exit(success ? 0 : 1);
             return;
@@ -282,40 +282,34 @@ internal static class Program
         }
     }
 
-    private static bool TestAiAssistantDialogLayout()
+    private static bool TestTargetTrackingDialogsLayout()
     {
         try
         {
-            using var dlg = new AiAssistantDialog();
-            var handle = dlg.Handle;
+            using var anchorDlg = new PlayerAnchorDialog();
+            var anchorHandle = anchorDlg.Handle;
+            bool anchorValid = anchorDlg.FormBorderStyle == FormBorderStyle.FixedDialog && !anchorDlg.MaximizeBox && anchorDlg.Width >= 500;
 
-            var grpAiSettingsField = typeof(AiAssistantDialog).GetField("_grpAiSettings", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var grpAiSettings = (GroupBox)grpAiSettingsField!.GetValue(dlg)!;
+            using var actDlg = new ActionEditDialog(new MacroAction { Type = ActionType.MoveUntilReached, TrackingConfig = new TargetTrackingConfig() });
+            var actHandle = actDlg.Handle;
+            var pnlTrackingField = typeof(ActionEditDialog).GetField("_pnlTracking", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var pnlTracking = (Panel)pnlTrackingField!.GetValue(actDlg)!;
+            var cboTypeField = typeof(ActionEditDialog).GetField("_cboActionType", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var cboType = (ComboBox)cboTypeField!.GetValue(actDlg)!;
+            bool trackingReady = pnlTracking != null && cboType != null && cboType.SelectedIndex == 5 && pnlTracking.Height >= 450 && pnlTracking.Controls.Count >= 20;
 
-            var grpScenarioField = typeof(AiAssistantDialog).GetField("_grpScenario", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var grpScenario = (GroupBox)grpScenarioField!.GetValue(dlg)!;
-
-            var grpResultField = typeof(AiAssistantDialog).GetField("_grpResult", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var grpResult = (GroupBox)grpResultField!.GetValue(dlg)!;
-
-            var btnGenerateField = typeof(AiAssistantDialog).GetField("_btnGenerate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var btnGenerate = (Button)btnGenerateField!.GetValue(dlg)!;
-
-            bool noVerticalOverlap = (grpAiSettings.Bottom <= grpScenario.Top) && (grpScenario.Bottom <= grpResult.Top);
-            bool dimensionsValid = grpAiSettings.Width > 600 && grpScenario.Width > 600 && btnGenerate.Width > 150;
-
-            if (noVerticalOverlap && dimensionsValid)
+            if (anchorValid && trackingReady)
             {
-                Console.WriteLine($"  ✔ [통과] AI 어시스턴트 대화상자 레이아웃 무결성 검증 (비중첩 그룹박스 및 규격 확인: Settings={grpAiSettings.Bounds}, Scenario={grpScenario.Bounds}, Result={grpResult.Bounds})");
+                Console.WriteLine($"  ✔ [통과] 캐릭터 기준점 및 목표 추적 대화상자 레이아웃 무결성 검증 (Anchor={anchorDlg.Size}, TrackingPanel={pnlTracking!.Bounds}, Controls={pnlTracking.Controls.Count})");
                 return true;
             }
 
-            Console.WriteLine($"  ❌ [실패] AI 어시스턴트 대화상자 레이아웃 겹침 감지: Settings={grpAiSettings.Bounds}, Scenario={grpScenario.Bounds}, Result={grpResult.Bounds}");
+            Console.WriteLine($"  ❌ [실패] 목표 추적 대화상자 레이아웃 결함: AnchorValid={anchorValid}, TrackingReady={trackingReady}");
             return false;
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"  ❌ [예외] AI 어시스턴트 대화상자 레이아웃 테스트 오류: {ex}");
+            Console.WriteLine($"  ❌ [예외] 목표 추적 대화상자 레이아웃 테스트 오류: {ex}");
             return false;
         }
     }
@@ -342,7 +336,6 @@ internal static class Program
 
             bool scrollValid = scrollLog != null && scrollLog.Width == 14 && scrollLog.Height > 0;
             bool txtValid = txtLog != null && txtLog.Width > 0 && txtLog.Height > 0;
-            // Dock=Fill인 txtLog가 Dock=Right인 scrollLog를 덮어씌우지 않고, txtLog.Right가 scrollLog.Left 이하이거나 스크롤바 폭만큼 남은 공간을 차지하는지 수식 검증
             bool dockOrderValid = txtLog != null && scrollLog != null && pnlInner != null &&
                                   (txtLog.Right <= scrollLog.Left && scrollLog.Right == pnlInner.ClientSize.Width);
 
@@ -352,35 +345,27 @@ internal static class Program
                 return false;
             }
 
-            // 2. AI 어시스턴트 다이얼로그(AiAssistantDialog) 다크 테마 및 핸들 무결성 검증
-            using var aiDlg = new AiAssistantDialog();
-            var aiHandle = aiDlg.Handle;
-
-            var pnlHeaderField = typeof(AiAssistantDialog).GetField("_pnlHeader", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var pnlHeader = (Panel)pnlHeaderField!.GetValue(aiDlg)!;
-
-            var pnlBottomField = typeof(AiAssistantDialog).GetField("_pnlBottom", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var pnlBottom = (Panel)pnlBottomField!.GetValue(aiDlg)!;
-
-            bool aiThemeValid = aiDlg.BackColor.R < 50 && pnlHeader != null && pnlHeader.BackColor.R < 50 && pnlBottom != null && pnlBottom.BackColor.R < 50;
-
-            if (!aiThemeValid)
+            // 2. 캐릭터 기준점 다이얼로그(PlayerAnchorDialog) 다크 테마 및 핸들 무결성 검증
+            using var anchorDlg = new PlayerAnchorDialog();
+            var anchorHandle = anchorDlg.Handle;
+            bool anchorThemeValid = anchorDlg.FormBorderStyle == FormBorderStyle.FixedDialog && !anchorDlg.MaximizeBox && anchorDlg.BackColor.R < 50;
+            if (!anchorThemeValid)
             {
-                Console.WriteLine($"  ❌ [실패] AI 어시스턴트 다이얼로그 다크 테마 적용 누락: FormBg={aiDlg.BackColor}, HeaderBg={pnlHeader?.BackColor}, BottomBg={pnlBottom?.BackColor}");
+                Console.WriteLine($"  ❌ [실패] 캐릭터 기준점 다이얼로그 다크 테마 적용 누락: FormBg={anchorDlg.BackColor}");
                 return false;
             }
 
-            // 3. AI 적용 방식 선택 다이얼로그(AiApplyOptionDialog) 테마 및 무결성 검증
-            using var optDlg = new AiApplyOptionDialog(5, 2);
-            var optHandle = optDlg.Handle;
-            bool optValid = optDlg.FormBorderStyle == FormBorderStyle.FixedDialog && !optDlg.MaximizeBox && optDlg.BackColor.R < 50;
-            if (!optValid)
+            // 3. 액션 편집 다이얼로그(ActionEditDialog) 다크 테마 및 무결성 검증
+            using var actDlg = new ActionEditDialog();
+            var actHandle = actDlg.Handle;
+            bool actThemeValid = actDlg.FormBorderStyle == FormBorderStyle.FixedDialog && !actDlg.MaximizeBox && actDlg.BackColor.R < 50;
+            if (!actThemeValid)
             {
-                Console.WriteLine($"  ❌ [실패] AI 적용 옵션 다이얼로그 무결성 결함: FormBorderStyle={optDlg.FormBorderStyle}, MaximizeBox={optDlg.MaximizeBox}, Bg={optDlg.BackColor}");
+                Console.WriteLine($"  ❌ [실패] 액션 편집 다이얼로그 다크 테마 무결성 결함: Bg={actDlg.BackColor}");
                 return false;
             }
 
-            Console.WriteLine($"  ✔ [통과] 다크모드 타이틀바(DWM) 및 다크 스크롤바 도킹 무결성 검증 (패치노트 Scroll={scrollLog?.Bounds}, AI 어시스턴트 FormBg={aiDlg.BackColor}, AI 적용옵션 Bg={optDlg.BackColor})");
+            Console.WriteLine($"  ✔ [통과] 다크모드 타이틀바(DWM) 및 다크 스크롤바 도킹 무결성 검증 (패치노트 Scroll={scrollLog?.Bounds}, 기준점 FormBg={anchorDlg.BackColor}, 액션편집 Bg={actDlg.BackColor})");
             return true;
         }
         catch (Exception ex)

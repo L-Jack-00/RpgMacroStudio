@@ -112,26 +112,6 @@ public class AppSettings
     /// </summary>
     public bool HasOpenedTemplateWizard { get; set; } = false;
 
-    /// <summary>
-    /// AI 프로바이더 타입 ("Gemini", "OpenAI", "Claude", "DeepSeek", "Ollama", "MockTest")
-    /// </summary>
-    public string AiProvider { get; set; } = "Gemini";
-
-    /// <summary>
-    /// 사용자 본인의 AI API Key (Bring-Your-Own-Key, 로컬에만 영구 저장)
-    /// </summary>
-    public string AiApiKey { get; set; } = "";
-
-    /// <summary>
-    /// 사용자 지정 모델명 (비어있으면 기본 추천 모델 사용)
-    /// </summary>
-    public string AiModelName { get; set; } = "";
-
-    /// <summary>
-    /// 사용자 정의 엔드포인트 URL (Ollama 등 로컬 또는 커스텀 프록시 주소)
-    /// </summary>
-    public string AiCustomEndpoint { get; set; } = "";
-
     public static void Load()
     {
         try

@@ -88,7 +88,6 @@ public partial class MainForm : Form
     private Button _btnSettings = null!;
     private Button _btnPlayerAnchor = null!;
     private Button _btnTemplateWizard = null!;
-    private Button _btnAiAssistant = null!;
     private Button _btnAutoLayout = null!;
     private Button _btnAddStateNode = null!;
     private Button _btnAddEventToNode = null!;
@@ -338,10 +337,6 @@ public partial class MainForm : Form
         _btnTemplateWizard.Click += (s, e) => ShowTemplateWizard();
         _toolbarToolTip.SetToolTip(_btnTemplateWizard, Localization.IsKorean ? "도우미 마법사 (실전 템플릿 간이 생성)" : "Helper Wizard");
 
-        _btnAiAssistant = new Button { Text = "🧠", Width = 34, Height = 30, Margin = new Padding(0, 0, 4, 0), FlatStyle = FlatStyle.Flat, Font = AppFontHelper.GetEmojiFont(10f) };
-        _btnAiAssistant.Click += (s, e) => ShowAiAssistantDialog();
-        _toolbarToolTip.SetToolTip(_btnAiAssistant, Localization.IsKorean ? "AI 매크로 어시스턴트 (자연어 자동 생성)" : "AI Macro Assistant");
-
         _btnPlayerAnchor = new Button { Text = "🧭", Width = 34, Height = 30, Margin = new Padding(0, 0, 4, 0), FlatStyle = FlatStyle.Flat, Font = AppFontHelper.GetEmojiFont(10f) };
         _btnPlayerAnchor.Click += (s, e) => OpenPlayerAnchorDialog();
         _toolbarToolTip.SetToolTip(_btnPlayerAnchor, Localization.Get("TooltipPlayerAnchor"));
@@ -374,7 +369,7 @@ public partial class MainForm : Form
             _btnOpen, _btnSave, _btnUndo, _btnRedo, _btnStart, _btnStop,
             _btnAddStateNode, _btnAddEventToNode, _btnAutoLayout,
             _btnTabPin, _btnTabFsm, _btnTabClassic,
-            _btnPlayerAnchor, _btnTemplateWizard, _btnAiAssistant, _btnSettings
+            _btnPlayerAnchor, _btnTemplateWizard, _btnSettings
         });
 
         // 우측 도킹 패널을 먼저 올려놓아 DockStyle.Right가 우측 끝을 차지하고, _topBar가 Fill로 채움

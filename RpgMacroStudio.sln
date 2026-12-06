@@ -11,6 +11,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RpgMacroStudio", "src\RpgMa
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RpgMacroStudio.Launcher", "src\RpgMacroStudio.Launcher\RpgMacroStudio.Launcher.csproj", "{2758CB02-66A5-49D1-9E13-2397130F2377}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RpgMacroStudio.Cli", "src\RpgMacroStudio.Cli\RpgMacroStudio.Cli.csproj", "{8B4E19F2-A7C3-4D62-9F51-6E2A0B8D4C11}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -32,10 +34,15 @@ Global
 		{2758CB02-66A5-49D1-9E13-2397130F2377}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{2758CB02-66A5-49D1-9E13-2397130F2377}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{2758CB02-66A5-49D1-9E13-2397130F2377}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8B4E19F2-A7C3-4D62-9F51-6E2A0B8D4C11}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8B4E19F2-A7C3-4D62-9F51-6E2A0B8D4C11}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8B4E19F2-A7C3-4D62-9F51-6E2A0B8D4C11}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8B4E19F2-A7C3-4D62-9F51-6E2A0B8D4C11}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{3BB04C84-5896-4703-9F36-E6789811EF90} = {9337AFF6-E11C-40E2-83B7-2EA59D5A16FB}
 		{DF9D04DE-C8EA-4893-A714-7BD9B85275AD} = {9337AFF6-E11C-40E2-83B7-2EA59D5A16FB}
 		{2758CB02-66A5-49D1-9E13-2397130F2377} = {9337AFF6-E11C-40E2-83B7-2EA59D5A16FB}
+		{8B4E19F2-A7C3-4D62-9F51-6E2A0B8D4C11} = {9337AFF6-E11C-40E2-83B7-2EA59D5A16FB}
 	EndGlobalSection
 EndGlobal
