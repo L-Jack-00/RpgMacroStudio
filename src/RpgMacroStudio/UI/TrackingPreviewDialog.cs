@@ -24,23 +24,26 @@ public class TrackingPreviewDialog : Form
 
     private Bitmap? _capturedBitmap;
     private OpenCvSharp.Point? _playerPos;
-    private TargetMatchInfo? _targetMatch;
+    private TargetScanResult? _scanResult;
     private int _originX;
     private int _originY;
 
     private Panel _canvasPanel = null!;
     private TrackBar _sliderRange = null!;
     private NumericUpDown _numRange = null!;
+    private NumericUpDown _numVertTol = null!;
     private Label _lblSummary = null!;
     private bool _syncingRange = false;
 
     public int AdjustedStopDistancePx { get; private set; }
+    public int AdjustedVerticalTolerancePx { get; private set; }
 
     public TrackingPreviewDialog(TargetTrackingConfig config, PlayerAnchorConfig anchor)
     {
         _config = config;
         _anchor = anchor;
         AdjustedStopDistancePx = Math.Clamp(config.StopDistancePx, 10, 600);
+        AdjustedVerticalTolerancePx = Math.Clamp(config.VerticalTolerancePx, 10, 600);
 
         InitializeComponent();
         AppThemeHelper.ApplyTheme(this, AppSettings.Current.IsDarkMode);
@@ -91,12 +94,12 @@ public class TrackingPreviewDialog : Form
 
         var pnlBottom = new Panel { Dock = DockStyle.Bottom, Height = 64, Padding = new Padding(14, 10, 14, 10) };
 
-        var lblRange = new Label { Text = ko ? "도달 사거리(px):" : "Stop Range (px):", Left = 14, Top = 20, Width = 115 };
+        var lblRange = new Label { Text = ko ? "도달 사거리:" : "Stop Range:", Left = 14, Top = 20, Width = 88 };
         _sliderRange = new TrackBar
         {
-            Left = 132,
+            Left = 104,
             Top = 14,
-            Width = 340,
+            Width = 225,
             Minimum = 10,
             Maximum = 600,
             TickFrequency = 50,
@@ -104,12 +107,36 @@ public class TrackingPreviewDialog : Form
         };
         _numRange = new NumericUpDown
         {
-            Left = 480,
+            Left = 335,
             Top = 18,
-            Width = 75,
+            Width = 65,
             Minimum = 10,
             Maximum = 600,
             Value = AdjustedStopDistancePx
+        };
+
+        var lblVTol = new Label
+        {
+            Text = ko ? "층 높이(Y):" : "Y-Band:",
+            Left = 415,
+            Top = 20,
+            Width = 78,
+            Visible = _config.MovementPreset == TrackingMovementPreset.SideScroller2D && _config.RestrictVerticalBand
+        };
+        _numVertTol = new NumericUpDown
+        {
+            Left = 496,
+            Top = 18,
+            Width = 65,
+            Minimum = 10,
+            Maximum = 600,
+            Value = AdjustedVerticalTolerancePx,
+            Visible = _config.MovementPreset == TrackingMovementPreset.SideScroller2D && _config.RestrictVerticalBand
+        };
+        _numVertTol.ValueChanged += (s, e) =>
+        {
+            AdjustedVerticalTolerancePx = (int)_numVertTol.Value;
+            ReEvaluateCandidatesFromCurrentCapture();
         };
 
         _sliderRange.Scroll += (s, e) =>
@@ -155,7 +182,7 @@ public class TrackingPreviewDialog : Form
             Height = 34
         };
 
-        pnlBottom.Controls.AddRange(new Control[] { lblRange, _sliderRange, _numRange, btnApply, btnClose });
+        pnlBottom.Controls.AddRange(new Control[] { lblRange, _sliderRange, _numRange, lblVTol, _numVertTol, btnApply, btnClose });
 
         _canvasPanel = new DoubleBufferedPreviewPanel
         {
@@ -191,7 +218,7 @@ public class TrackingPreviewDialog : Form
             _capturedBitmap = BitmapConverter.ToBitmap(screenMat);
 
             _playerPos = TargetTrackerEngine.ResolvePlayerAnchor(screenMat, _anchor, _cache, _originX, _originY);
-            _targetMatch = TargetTrackerEngine.FindBestTarget(screenMat, _config, _playerPos, _cache, _originX, _originY);
+            _scanResult = TargetTrackerEngine.ScanTargets(screenMat, BuildPreviewConfig(), _playerPos, _cache, _originX, _originY);
         }
         catch (Exception ex)
         {
@@ -210,6 +237,40 @@ public class TrackingPreviewDialog : Form
         _canvasPanel.Invalidate();
     }
 
+    private TargetTrackingConfig BuildPreviewConfig() => new()
+    {
+        TargetTemplates = _config.TargetTemplates,
+        AllowFlipHorizontal = _config.AllowFlipHorizontal,
+        IgnoreBackgroundEdges = _config.IgnoreBackgroundEdges,
+        EnableTargetLockOn = _config.EnableTargetLockOn,
+        LockOnRadiusPx = _config.LockOnRadiusPx,
+        RestrictVerticalBand = _config.RestrictVerticalBand,
+        VerticalTolerancePx = AdjustedVerticalTolerancePx,
+        AccuracyPercent = _config.AccuracyPercent,
+        SearchRoi = _config.SearchRoi,
+        MovementPreset = _config.MovementPreset,
+        StopDistancePx = AdjustedStopDistancePx,
+        KeyLeft = _config.KeyLeft,
+        KeyRight = _config.KeyRight,
+        KeyUp = _config.KeyUp,
+        KeyDown = _config.KeyDown
+    };
+
+    private void ReEvaluateCandidatesFromCurrentCapture()
+    {
+        if (_capturedBitmap != null)
+        {
+            try
+            {
+                using var mat = BitmapConverter.ToMat(_capturedBitmap);
+                _scanResult = TargetTrackerEngine.ScanTargets(mat, BuildPreviewConfig(), _playerPos, _cache, _originX, _originY);
+            }
+            catch { }
+        }
+        UpdateSummaryText();
+        _canvasPanel.Invalidate();
+    }
+
     private void UpdateSummaryText()
     {
         bool ko = Localization.IsKorean;
@@ -221,32 +282,34 @@ public class TrackingPreviewDialog : Form
             return;
         }
 
-        if (_targetMatch == null || !_targetMatch.Found)
+        var primary = _scanResult?.Primary;
+        int totalDetected = _scanResult?.AllCandidates.Count ?? 0;
+        int filteredCount = _scanResult?.AllCandidates.Count(c => c.IsFilteredByVerticalBand) ?? 0;
+
+        if (primary == null || !primary.Found)
         {
+            string filtMsg = filteredCount > 0
+                ? (ko ? $" (다른 층 {filteredCount}마리 제외됨)" : $" ({filteredCount} filtered by Y-band)")
+                : "";
             _lblSummary.Text = ko
-                ? $"🔵 기준점: ({_playerPos.Value.X}, {_playerPos.Value.Y})  |  🔴 목표 미감지 (사거리 원: {AdjustedStopDistancePx}px)"
-                : $"🔵 Anchor: ({_playerPos.Value.X}, {_playerPos.Value.Y})  |  🔴 Target not found (Range: {AdjustedStopDistancePx}px)";
+                ? $"🔵 기준점: ({_playerPos.Value.X}, {_playerPos.Value.Y})  |  🔴 추적 대상 미감지{filtMsg}"
+                : $"🔵 Anchor: ({_playerPos.Value.X}, {_playerPos.Value.Y})  |  🔴 No valid target{filtMsg}";
             return;
         }
 
-        var tempCfg = new TargetTrackingConfig
-        {
-            MovementPreset = _config.MovementPreset,
-            StopDistancePx = AdjustedStopDistancePx,
-            KeyLeft = _config.KeyLeft,
-            KeyRight = _config.KeyRight,
-            KeyUp = _config.KeyUp,
-            KeyDown = _config.KeyDown
-        };
-        var step = TargetTrackerEngine.EvaluateNavigationStep(_playerPos.Value, _targetMatch.Center, tempCfg);
+        var step = TargetTrackerEngine.EvaluateNavigationStep(_playerPos.Value, primary.Center, BuildPreviewConfig());
 
         string statusText = step.IsReached
             ? (ko ? "✅ 사거리 내 도달!" : "✅ Inside Stop Range!")
             : (ko ? $"이동: {step.DirectionLabel} ({step.DistancePx:F0}px)" : $"Move: {step.DirectionLabel} ({step.DistancePx:F0}px)");
 
+        string multiTag = totalDetected > 1
+            ? (ko ? $" · 후보 {totalDetected}개 중 최단 선택" : $" · Nearest of {totalDetected}")
+            : "";
+
         _lblSummary.Text = ko
-            ? $"🔵 기준점 ({_playerPos.Value.X},{_playerPos.Value.Y})  |  🎯 목표 감지 ({_targetMatch.Score * 100:F1}%)  |  {statusText}"
-            : $"🔵 Anchor ({_playerPos.Value.X},{_playerPos.Value.Y})  |  🎯 Found ({_targetMatch.Score * 100:F1}%)  |  {statusText}";
+            ? $"🔵 기준점 ({_playerPos.Value.X},{_playerPos.Value.Y})  |  🎯 감지 ({primary.Score * 100:F0}%{multiTag})  |  {statusText}"
+            : $"🔵 Anchor ({_playerPos.Value.X},{_playerPos.Value.Y})  |  🎯 Found ({primary.Score * 100:F0}%{multiTag})  |  {statusText}";
     }
 
     private void OnCanvasPaint(object? sender, PaintEventArgs e)
@@ -302,12 +365,24 @@ public class TrackingPreviewDialog : Form
                 g.DrawEllipse(hystPen, pView.X - rHyst, pView.Y - rHyst, rHyst * 2, rHyst * 2);
             }
 
-            // 2D 횡스크롤 모드일 때는 좌/우 수직 사거리 가이드선도 함께 표시
+            // 2D 횡스크롤 모드일 때는 좌/우 수직 사거리 가이드선 및 같은 층(Y축) 허용 밴드 표시
             if (_config.MovementPreset == TrackingMovementPreset.SideScroller2D)
             {
                 using var sidePen = new Pen(Color.FromArgb(140, 46, 204, 113), 1.5f) { DashStyle = DashStyle.Dash };
                 g.DrawLine(sidePen, pView.X - rView, offsetY, pView.X - rView, offsetY + drawH);
                 g.DrawLine(sidePen, pView.X + rView, offsetY, pView.X + rView, offsetY + drawH);
+
+                if (_config.RestrictVerticalBand)
+                {
+                    float vBand = AdjustedVerticalTolerancePx * scale;
+                    float bandTop = Math.Max(offsetY, pView.Y - vBand);
+                    float bandBottom = Math.Min(offsetY + drawH, pView.Y + vBand);
+                    using var bandBrush = new SolidBrush(Color.FromArgb(24, 0, 206, 201));
+                    g.FillRectangle(bandBrush, offsetX, bandTop, drawW, Math.Max(0, bandBottom - bandTop));
+                    using var bandPen = new Pen(Color.FromArgb(170, 0, 206, 201), 1.5f) { DashStyle = DashStyle.Dash };
+                    g.DrawLine(bandPen, offsetX, bandTop, offsetX + drawW, bandTop);
+                    g.DrawLine(bandPen, offsetX, bandBottom, offsetX + drawW, bandBottom);
+                }
             }
 
             // 파란 기준점 십자선
@@ -318,19 +393,48 @@ public class TrackingPreviewDialog : Form
             g.FillEllipse(anchorDot, pView.X - 4, pView.Y - 4, 8, 8);
         }
 
-        // 3. 감지된 목표 박스 및 방향 벡터 화살표
-        if (_targetMatch != null && _targetMatch.Found)
+        // 3. 감지된 모든 목표 후보 렌더링 (다른 층 제외 = 회색, 차순위 후보 = 주황, 최종 선택 목표 = 빨강 + 화살표)
+        var primaryTarget = _scanResult?.Primary;
+        if (_scanResult != null && _scanResult.AllCandidates.Count > 0)
         {
-            var bTopLeft = ToView(_targetMatch.Bounds.X, _targetMatch.Bounds.Y);
-            float bw = Math.Max(8f, _targetMatch.Bounds.Width * scale);
-            float bh = Math.Max(8f, _targetMatch.Bounds.Height * scale);
+            using var badgeFont = AppFontHelper.GetDefaultFont(8.2f, FontStyle.Bold);
+            foreach (var cand in _scanResult.AllCandidates)
+            {
+                bool isPrimary = primaryTarget != null && primaryTarget.Found && cand.Center == primaryTarget.Center;
+                if (isPrimary) continue; // 최종 선택 목표는 맨 위에 덮어 그림
+
+                var bTL = ToView(cand.Bounds.X, cand.Bounds.Y);
+                float bw = Math.Max(8f, cand.Bounds.Width * scale);
+                float bh = Math.Max(8f, cand.Bounds.Height * scale);
+
+                if (cand.IsFilteredByVerticalBand)
+                {
+                    using var grayPen = new Pen(Color.FromArgb(170, 150, 160, 175), 1.6f) { DashStyle = DashStyle.Dash };
+                    g.DrawRectangle(grayPen, bTL.X, bTL.Y, bw, bh);
+                    string fTag = Localization.IsKorean ? "다른 층 제외" : "Y-Filtered";
+                    g.DrawString(fTag, badgeFont, Brushes.LightGray, bTL.X, Math.Max(offsetY + 2, bTL.Y - 15));
+                }
+                else
+                {
+                    using var secPen = new Pen(Color.FromArgb(200, 243, 156, 18), 1.8f) { DashStyle = DashStyle.Dash };
+                    g.DrawRectangle(secPen, bTL.X, bTL.Y, bw, bh);
+                    g.DrawString($"{cand.Score * 100:F0}%", badgeFont, Brushes.Orange, bTL.X, Math.Max(offsetY + 2, bTL.Y - 15));
+                }
+            }
+        }
+
+        if (primaryTarget != null && primaryTarget.Found)
+        {
+            var bTopLeft = ToView(primaryTarget.Bounds.X, primaryTarget.Bounds.Y);
+            float bw = Math.Max(8f, primaryTarget.Bounds.Width * scale);
+            float bh = Math.Max(8f, primaryTarget.Bounds.Height * scale);
 
             using (var targetPen = new Pen(Color.FromArgb(245, 231, 76, 60), 2.5f))
             {
                 g.DrawRectangle(targetPen, bTopLeft.X, bTopLeft.Y, bw, bh);
             }
 
-            var tView = ToView(_targetMatch.Center.X, _targetMatch.Center.Y);
+            var tView = ToView(primaryTarget.Center.X, primaryTarget.Center.Y);
             if (_playerPos.HasValue)
             {
                 var pView = ToView(_playerPos.Value.X, _playerPos.Value.Y);
@@ -341,7 +445,7 @@ public class TrackingPreviewDialog : Form
                 g.DrawLine(arrowPen, pView, tView);
             }
 
-            string badge = $"{_targetMatch.MatchedTemplateName} ({_targetMatch.Score * 100:F0}%)";
+            string badge = $"★ {primaryTarget.MatchedTemplateName} ({primaryTarget.Score * 100:F0}%)";
             using var badgeFont = AppFontHelper.GetDefaultFont(8.5f, FontStyle.Bold);
             var txtSize = g.MeasureString(badge, badgeFont);
             var badgeRect = new RectangleF(bTopLeft.X, Math.Max(offsetY + 2, bTopLeft.Y - txtSize.Height - 4), txtSize.Width + 10, txtSize.Height + 2);

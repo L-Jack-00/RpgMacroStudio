@@ -36,14 +36,16 @@ public static class VersionInfo
             {
                 "[목표까지 이동 (MoveUntilReached) 통합 노드] 몬스터 이미지를 화면에서 직접 캡처(다중 등록 및 좌우 반전 포함)하면, 사거리 이내에 도달할 때까지 방향키를 자연스럽게 누름 유지하고 도달 즉시 키를 해제한 뒤 공격을 이어가는 실시간 추적 행동을 추가했습니다.",
                 "[캐릭터 기준점(Anchor) 1회 설정] 상단 툴바(🧭)에서 화면 중앙 고정, 캐릭터 마커/닉네임 이미지 추적, 고정 좌표 3가지 방식 중 하나를 프로필 공통 기준으로 간편하게 설정할 수 있습니다.",
-                "[실시간 사거리 & 감지 미리보기 오버레이] 현재 게임 화면 위에 기준점(파란 십자선), 도달 사거리 원(초록 원), 감지된 목표와 이동 방향 화살표를 겹쳐 보며 슬라이더로 사거리를 직관적으로 조절할 수 있습니다.",
+                "[실시간 사거리 & 감지 미리보기 오버레이] 현재 게임 화면 위에 기준점(파란 십자선), 도달 사거리 원(초록 원), 같은 층(Y축) 허용 밴드, 복수 감지 후보와 최종 추적 화살표를 겹쳐 보며 슬라이더로 사거리를 직관적으로 조절할 수 있습니다.",
+                "[복수 몬스터 타겟 고정(Lock-On) · 배경 노이즈 완화 · 같은 층(Y축) 필터] 비최대 억제(NMS) 다중 탐지로 최단 거리 대상을 고르고 추적 중 타겟 흔들림을 방지하며, 이미지 중심부(Inner-Core) 집중 매칭으로 복잡한 배경 변화에 강건하고 2D 횡스크롤에서 다른 층 몬스터를 자동 제외합니다.",
                 "[핀 그래프 도달/실패 2분기 및 도우미 마법사 템플릿] 핀 그래프에서 도달(✔)/실패(✖) 2갈래 출력 핀을 제공하며, 끼임 자동 점프 복구와 도우미 마법사 6번 프리셋('몬스터 추적 후 자동 공격')을 지원합니다."
             },
             new List<string>
             {
                 "[Move Until Reached Composite Action] Capture one or more target images directly from the screen (with horizontal flip support) to continuously hold movement keys until within stop range, cleanly releasing keys upon arrival before executing follow-up attacks.",
                 "[Profile Player Anchor Setup] Configure your character position origin once from the top toolbar (🧭) via Screen Center Fixed, Character Marker Image Tracking, or Fixed Coordinates.",
-                "[Interactive Range & Detection Preview Overlay] Inspect the live screen with blue player crosshair, adjustable green stop-range circle, and detected target direction arrow using a real-time range slider.",
+                "[Interactive Range & Detection Preview Overlay] Inspect the live screen with blue player crosshair, adjustable green stop-range circle, same-platform Y-band, and multi-target candidate overlays using a real-time range slider.",
+                "[Multi-Target Lock-On, Inner-Core Noise Reduction & Same-Platform Filter] Uses NMS multi-peak detection with target lock-on bias to prevent oscillation, trims outer template borders to resist noisy backgrounds, and filters out monsters on different vertical platforms.",
                 "[Pin Graph Reached/Failed Branching & Wizard Preset] Adds dual Reached (✔) / Failed (✖) output branch pins, automatic stuck-jump recovery, and a new Helper Wizard preset for target-tracking hunting."
             }
         ),

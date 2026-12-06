@@ -111,6 +111,10 @@ public class TargetTrackingConfig
 {
     public List<TargetTemplateItem> TargetTemplates { get; set; } = new();
     public bool AllowFlipHorizontal { get; set; } = true;
+    public bool IgnoreBackgroundEdges { get; set; } = true;
+    public bool EnableTargetLockOn { get; set; } = true;
+    public int LockOnRadiusPx { get; set; } = 180;
+    public bool RestrictVerticalBand { get; set; } = true;
     public double AccuracyPercent { get; set; } = 82.0;
     public RoiConfig? SearchRoi { get; set; }
 
@@ -121,7 +125,7 @@ public class TargetTrackingConfig
     public string KeyDown { get; set; } = "Down";
 
     public int StopDistancePx { get; set; } = 80;
-    public int VerticalTolerancePx { get; set; } = 120;
+    public int VerticalTolerancePx { get; set; } = 100;
     public int MaxDurationMs { get; set; } = 3000;
     public int TargetLostGraceMs { get; set; } = 300;
     public int StuckCheckMs { get; set; } = 1000;

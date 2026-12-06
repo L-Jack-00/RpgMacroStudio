@@ -2832,6 +2832,7 @@ public static class SelfTestRunner
             );
 
             foreach (var m in cache.Values) m.Dispose();
+            cache.Clear();
 
             if (resLost.Outcome != TrackingOutcome.TargetLost || heldBalance != 0)
             {
@@ -2839,7 +2840,89 @@ public static class SelfTestRunner
                 return false;
             }
 
-            Console.WriteLine($"  ✔ [통과] v5.5.0-test 목표까지 이동(TargetTrackerEngine) 폐루프 추적, 반전 감지, 끼임 복구({stuckJumpCount}회), 유실 해제 및 2분기 핀 검증 완료 (34개 테스트 완료)");
+            // 시나리오 D: 복수 몬스터 NMS 다중 탐지 + 최단 거리 선택 + 타겟 고정(Lock-On) 떨림 방지 검증
+            using (var multiFrame1 = new Mat(400, 640, MatType.CV_8UC3, new Scalar(15, 20, 30)))
+            {
+                // 몬스터 A (좌측 X=120, 거리 200px), 몬스터 B (우측 X=500, 거리 180px)
+                using (var rA = new Mat(multiFrame1, new Rect(120 - 15, 200 - 15, 30, 30))) sprite.CopyTo(rA);
+                using (var rB = new Mat(multiFrame1, new Rect(500 - 15, 200 - 15, 30, 30))) sprite.CopyTo(rB);
+
+                var scan1 = TargetTrackerEngine.ScanTargets(multiFrame1, cfg, new Point(320, 200), cache, 0, 0, previousTargetPos: null);
+                if (scan1.AllCandidates.Count < 2 || !scan1.Primary.Found || Math.Abs(scan1.Primary.Center.X - 500) > 5)
+                {
+                    Console.WriteLine($"  ❌ [실패] 복수 몬스터 NMS 및 최단 거리 선택 실패 (후보={scan1.AllCandidates.Count}, 선택X={scan1.Primary.Center.X})");
+                    return false;
+                }
+
+                // 다음 틱: 몬스터 A가 X=180(거리 140px)로 더 가까워졌지만, 이전 타겟(500,200) 근처의 몬스터 B(510,200)에 Lock-On 유지되어야 함
+                using var multiFrame2 = new Mat(400, 640, MatType.CV_8UC3, new Scalar(15, 20, 30));
+                using (var rA2 = new Mat(multiFrame2, new Rect(180 - 15, 200 - 15, 30, 30))) sprite.CopyTo(rA2);
+                using (var rB2 = new Mat(multiFrame2, new Rect(510 - 15, 200 - 15, 30, 30))) sprite.CopyTo(rB2);
+
+                var scan2 = TargetTrackerEngine.ScanTargets(multiFrame2, cfg, new Point(320, 200), cache, 0, 0, previousTargetPos: scan1.Primary.Center);
+                if (!scan2.Primary.Found || !scan2.Primary.IsLockedOn || Math.Abs(scan2.Primary.Center.X - 510) > 5)
+                {
+                    Console.WriteLine($"  ❌ [실패] 타겟 고정(Lock-On) 떨림 방지 검증 실패 (Locked={scan2.Primary.IsLockedOn}, 선택X={scan2.Primary.Center.X})");
+                    return false;
+                }
+            }
+
+            // 시나리오 E: 2D 횡스크롤 같은 층(Y축) 필터 검증 (윗층 몬스터 제외, 같은 층 몬스터 선택)
+            using (var platFrame = new Mat(400, 640, MatType.CV_8UC3, new Scalar(15, 20, 30)))
+            {
+                // 윗층 몬스터 (X=340, Y=40 -> |dy|=160 > 100 제외 대상), 같은 층 몬스터 (X=540, Y=210 -> |dy|=10 유효)
+                using (var rTop = new Mat(platFrame, new Rect(340 - 15, 40 - 15, 30, 30))) sprite.CopyTo(rTop);
+                using (var rSame = new Mat(platFrame, new Rect(540 - 15, 210 - 15, 30, 30))) sprite.CopyTo(rSame);
+
+                var platCfg = new TargetTrackingConfig
+                {
+                    TargetTemplates = cfg.TargetTemplates,
+                    AllowFlipHorizontal = false,
+                    AccuracyPercent = 80.0,
+                    MovementPreset = TrackingMovementPreset.SideScroller2D,
+                    RestrictVerticalBand = true,
+                    VerticalTolerancePx = 100
+                };
+                var scanPlat = TargetTrackerEngine.ScanTargets(platFrame, platCfg, new Point(320, 200), cache, 0, 0);
+                int filteredOut = scanPlat.AllCandidates.Count(c => c.IsFilteredByVerticalBand);
+                if (!scanPlat.Primary.Found || filteredOut < 1 || Math.Abs(scanPlat.Primary.Center.X - 540) > 5)
+                {
+                    Console.WriteLine($"  ❌ [실패] 같은 층(Y축) 필터 검증 실패 (제외수={filteredOut}, 선택=({scanPlat.Primary.Center.X},{scanPlat.Primary.Center.Y}))");
+                    return false;
+                }
+            }
+
+            // 시나리오 F: 배경 노이즈 완화(중심부 Inner-Core 매칭) 검증 — 외곽 배경이 완전히 달라져도 중심부 패턴으로 인식 성공
+            using (var noisyTpl = new Mat(40, 40, MatType.CV_8UC3, new Scalar(250, 240, 10))) // 외곽은 밝은 시안 배경
+            {
+                using (var coreSub = new Mat(noisyTpl, new Rect(5, 5, 30, 30))) sprite.CopyTo(coreSub);
+                Cv2.ImEncode(".png", noisyTpl, out byte[] noisyTplBytes);
+                var coreCfg = new TargetTrackingConfig
+                {
+                    TargetTemplates = new List<TargetTemplateItem>
+                    {
+                        new TargetTemplateItem { Name = "NoisyEdgeMob", ImageBase64 = Convert.ToBase64String(noisyTplBytes) }
+                    },
+                    AllowFlipHorizontal = false,
+                    IgnoreBackgroundEdges = true,
+                    AccuracyPercent = 85.0
+                };
+
+                // 완전히 다른 어두운 붉은 배경 화면에 몬스터 중심부만 배치
+                using var diffBgScreen = new Mat(300, 500, MatType.CV_8UC3, new Scalar(10, 20, 180));
+                using (var dstCore = new Mat(diffBgScreen, new Rect(205, 105, 30, 30))) sprite.CopyTo(dstCore);
+
+                var coreMatch = TargetTrackerEngine.FindBestTarget(diffBgScreen, coreCfg, new Point(100, 120), cache, 0, 0);
+                if (!coreMatch.Found || Math.Abs(coreMatch.Center.X - 220) > 4 || Math.Abs(coreMatch.Center.Y - 120) > 4)
+                {
+                    Console.WriteLine($"  ❌ [실패] 배경 노이즈 완화(중심부 매칭) 실패 (Found={coreMatch.Found}, Score={coreMatch.Score:F2}, Center=({coreMatch.Center.X},{coreMatch.Center.Y}))");
+                    return false;
+                }
+            }
+
+            foreach (var m in cache.Values) m.Dispose();
+
+            Console.WriteLine($"  ✔ [통과] v5.5.0-test 목표까지 이동(TargetTrackerEngine) 폐루프 추적, 반전 감지, 끼임 복구({stuckJumpCount}회), 다중 NMS·타겟고정·층간필터·중심부 노이즈 완화 검증 완료 (34개 테스트 완료)");
             return true;
         }
         catch (Exception ex)

@@ -76,6 +76,10 @@ public class ActionEditDialog : Form
     private ListBox _lstTrackingTargets = null!;
     private PictureBox _picTrackingPreview = null!;
     private CustomCheckBox _chkTrackFlip = null!;
+    private CustomCheckBox _chkIgnoreBgEdges = null!;
+    private CustomCheckBox _chkTargetLockOn = null!;
+    private CustomCheckBox _chkVerticalBand = null!;
+    private NumericUpDown _numVerticalTol = null!;
     private NumericUpDown _numTrackAcc = null!;
     private Label _lblTrackRoi = null!;
     private CustomComboBox _cboTrackPreset = null!;
@@ -115,8 +119,8 @@ public class ActionEditDialog : Form
         bool ko = Localization.IsKorean;
 
         Text = ko ? "이벤트 행동(커맨드) 설정" : "Action Command Settings";
-        Size = new Size(560, 610);
-        MinimumSize = new Size(560, 610);
+        Size = new Size(560, 665);
+        MinimumSize = new Size(560, 665);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -353,7 +357,7 @@ public class ActionEditDialog : Form
         _pnlState.Controls.AddRange(new Control[] { lblTState, _cboTargetState, lblStateHint });
 
         // 6. MoveUntilReached (목표까지 이동) Panel
-        _pnlTracking = new Panel { Left = 20, Top = 56, Width = 510, Height = 458, Visible = false };
+        _pnlTracking = new Panel { Left = 20, Top = 56, Width = 510, Height = 515, Visible = false };
 
         var lblTrkTarget = new Label { Text = ko ? "1. 목표 이미지 (다중 등록 가능):" : "1. Target Images (Multi):", Left = 4, Top = 4, Width = 240 };
         var btnTrkCapture = new Button
@@ -425,9 +429,40 @@ public class ActionEditDialog : Form
 
         _lblTrackRoi = new Label { Text = ko ? "전체 화면" : "Full Screen", Left = 414, Top = 124, Width = 92, AutoEllipsis = true, ForeColor = Color.Gray };
 
+        // 1-B. 정밀 인식 및 오탐/떨림/층간 필터 옵션
+        _chkIgnoreBgEdges = new CustomCheckBox
+        {
+            Text = ko ? "배경 노이즈 완화 (중심부 집중)" : "Reduce Background Noise (Inner-Core)",
+            Left = 4,
+            Top = 152,
+            AutoSize = true,
+            Checked = true
+        };
+        _chkTargetLockOn = new CustomCheckBox
+        {
+            Text = ko ? "타겟 고정 (복수 몬스터 떨림 방지)" : "Target Lock-On (No Oscillation)",
+            Left = 235,
+            Top = 152,
+            AutoSize = true,
+            Checked = true
+        };
+
+        _chkVerticalBand = new CustomCheckBox
+        {
+            Text = ko ? "같은 층(Y축)만 추적" : "Same-Platform (Y-Band) Only",
+            Left = 4,
+            Top = 180,
+            AutoSize = true,
+            Checked = true
+        };
+        _chkVerticalBand.CheckedChanged += (s, e) => UpdateTrackingPresetUi();
+
+        var lblVertTol = new Label { Text = ko ? "허용 높이(px):" : "Y-Tolerance(px):", Left = 195, Top = 182, Width = 100 };
+        _numVerticalTol = new NumericUpDown { Left = 298, Top = 179, Width = 68, Minimum = 10, Maximum = 600, Value = 100 };
+
         // 2. 이동 방식 및 키 매핑
-        var lblPreset = new Label { Text = ko ? "2. 이동 방식:" : "2. Move Mode:", Left = 4, Top = 158, Width = 95 };
-        _cboTrackPreset = new CustomComboBox { Left = 102, Top = 155, Width = 245, DropDownStyle = ComboBoxStyle.DropDownList };
+        var lblPreset = new Label { Text = ko ? "2. 이동 방식:" : "2. Move Mode:", Left = 4, Top = 216, Width = 95 };
+        _cboTrackPreset = new CustomComboBox { Left = 102, Top = 213, Width = 245, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboTrackPreset.Items.AddRange(new object[]
         {
             ko ? "2D 횡스크롤 (좌/우 이동)" : "2D Side-Scroller (Left/Right)",
@@ -437,24 +472,24 @@ public class ActionEditDialog : Form
         });
         _cboTrackPreset.SelectedIndexChanged += (s, e) => UpdateTrackingPresetUi();
 
-        var btnSetArrows = new Button { Text = ko ? "방향키" : "Arrows", Left = 355, Top = 154, Width = 70, Height = 26 };
+        var btnSetArrows = new Button { Text = ko ? "방향키" : "Arrows", Left = 355, Top = 212, Width = 70, Height = 26 };
         btnSetArrows.Click += (s, e) => ApplyMoveKeyQuickPreset(useWasd: false);
-        var btnSetWasd = new Button { Text = "WASD", Left = 430, Top = 154, Width = 72, Height = 26 };
+        var btnSetWasd = new Button { Text = "WASD", Left = 430, Top = 212, Width = 72, Height = 26 };
         btnSetWasd.Click += (s, e) => ApplyMoveKeyQuickPreset(useWasd: true);
 
-        var lblKL = new Label { Text = "←", Left = 4, Top = 191, Width = 22 };
-        _cboTrackKeyLeft = CreateMoveKeyCombo(28, 188, 96);
-        var lblKR = new Label { Text = "→", Left = 132, Top = 191, Width = 22 };
-        _cboTrackKeyRight = CreateMoveKeyCombo(156, 188, 96);
-        var lblKU = new Label { Text = "↑", Left = 260, Top = 191, Width = 22 };
-        _cboTrackKeyUp = CreateMoveKeyCombo(284, 188, 96);
-        var lblKD = new Label { Text = "↓", Left = 388, Top = 191, Width = 22 };
-        _cboTrackKeyDown = CreateMoveKeyCombo(412, 188, 90);
+        var lblKL = new Label { Text = "←", Left = 4, Top = 249, Width = 22 };
+        _cboTrackKeyLeft = CreateMoveKeyCombo(28, 246, 96);
+        var lblKR = new Label { Text = "→", Left = 132, Top = 249, Width = 22 };
+        _cboTrackKeyRight = CreateMoveKeyCombo(156, 246, 96);
+        var lblKU = new Label { Text = "↑", Left = 260, Top = 249, Width = 22 };
+        _cboTrackKeyUp = CreateMoveKeyCombo(284, 246, 96);
+        var lblKD = new Label { Text = "↓", Left = 388, Top = 249, Width = 22 };
+        _cboTrackKeyDown = CreateMoveKeyCombo(412, 246, 90);
 
         // 3. 도달 사거리 + 미리보기 + 기준점 설정
-        var lblDist = new Label { Text = ko ? "3. 도달 사거리(px):" : "3. Stop Range(px):", Left = 4, Top = 228, Width = 122 };
-        _sliderStopDist = new TrackBar { Left = 128, Top = 222, Width = 190, Minimum = 10, Maximum = 600, Value = 80, TickFrequency = 60 };
-        _numStopDist = new NumericUpDown { Left = 324, Top = 225, Width = 66, Minimum = 10, Maximum = 600, Value = 80 };
+        var lblDist = new Label { Text = ko ? "3. 도달 사거리(px):" : "3. Stop Range(px):", Left = 4, Top = 286, Width = 122 };
+        _sliderStopDist = new TrackBar { Left = 128, Top = 280, Width = 190, Minimum = 10, Maximum = 600, Value = 80, TickFrequency = 60 };
+        _numStopDist = new NumericUpDown { Left = 324, Top = 283, Width = 66, Minimum = 10, Maximum = 600, Value = 80 };
         _sliderStopDist.Scroll += (s, e) =>
         {
             if (_syncingStopDist) return;
@@ -474,7 +509,7 @@ public class ActionEditDialog : Form
         {
             Text = ko ? "👁️ 미리보기" : "👁️ Preview",
             Left = 396,
-            Top = 222,
+            Top = 280,
             Width = 106,
             Height = 30,
             BackColor = Color.FromArgb(41, 128, 185),
@@ -484,11 +519,11 @@ public class ActionEditDialog : Form
         btnPreviewRange.Click += (s, e) => OpenTrackingPreview();
 
         // 4. 안전망 (타임아웃, 끼임 점프 키, 기준점)
-        var lblTimeout = new Label { Text = ko ? "최대 추적(ms):" : "Timeout(ms):", Left = 4, Top = 268, Width = 105 };
-        _numTrackTimeout = new NumericUpDown { Left = 112, Top = 265, Width = 78, Minimum = 300, Maximum = 60000, Increment = 500, Value = 3000 };
+        var lblTimeout = new Label { Text = ko ? "최대 추적(ms):" : "Timeout(ms):", Left = 4, Top = 326, Width = 105 };
+        _numTrackTimeout = new NumericUpDown { Left = 112, Top = 323, Width = 78, Minimum = 300, Maximum = 60000, Increment = 500, Value = 3000 };
 
-        var lblUnstuck = new Label { Text = ko ? "끼임 점프키:" : "Unstuck Key:", Left = 200, Top = 268, Width = 88 };
-        _cboUnstuckKey = new CustomComboBox { Left = 290, Top = 265, Width = 92, DropDownStyle = ComboBoxStyle.DropDownList };
+        var lblUnstuck = new Label { Text = ko ? "끼임 점프키:" : "Unstuck Key:", Left = 200, Top = 326, Width = 88 };
+        _cboUnstuckKey = new CustomComboBox { Left = 290, Top = 323, Width = 92, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboUnstuckKey.Items.AddRange(new object[] { "None", "Space", "Menu", "C", "V", "Alt", "Up", "W", "ShiftKey" });
         _cboUnstuckKey.SelectedItem = "Space";
 
@@ -496,18 +531,18 @@ public class ActionEditDialog : Form
         {
             Text = ko ? "🧭 기준점" : "🧭 Anchor",
             Left = 396,
-            Top = 263,
+            Top = 321,
             Width = 106,
             Height = 28
         };
         btnAnchorSetup.Click += (s, e) => OpenPlayerAnchorSettings();
 
         // 5. 도달 / 실패 분기 설정
-        var lblReached = new Label { Text = ko ? "도달 시 상태 전환:" : "On Reached State:", Left = 4, Top = 310, Width = 128 };
-        _cboReachedState = new CustomComboBox { Left = 136, Top = 307, Width = 366, DropDownStyle = ComboBoxStyle.DropDownList };
+        var lblReached = new Label { Text = ko ? "도달 시 상태 전환:" : "On Reached State:", Left = 4, Top = 366, Width = 128 };
+        _cboReachedState = new CustomComboBox { Left = 136, Top = 363, Width = 366, DropDownStyle = ComboBoxStyle.DropDownList };
 
-        var lblFailed = new Label { Text = ko ? "실패 시 상태 전환:" : "On Failed State:", Left = 4, Top = 348, Width = 128 };
-        _cboFailedState = new CustomComboBox { Left = 136, Top = 345, Width = 366, DropDownStyle = ComboBoxStyle.DropDownList };
+        var lblFailed = new Label { Text = ko ? "실패 시 상태 전환:" : "On Failed State:", Left = 4, Top = 402, Width = 128 };
+        _cboFailedState = new CustomComboBox { Left = 136, Top = 399, Width = 366, DropDownStyle = ComboBoxStyle.DropDownList };
 
         PopulateBranchStateCombo(_cboReachedState, ko ? "(전환 없음 · 다음 행동 계속 실행)" : "(None · Continue Next Action)");
         PopulateBranchStateCombo(_cboFailedState, ko ? "(전환 없음 · 현재 상태 유지)" : "(None · Stay in Current State)");
@@ -516,7 +551,7 @@ public class ActionEditDialog : Form
         {
             Text = ko ? "실패(유실/타임아웃) 시 이 이벤트의 남은 행동(공격 등) 중단" : "Abort remaining actions (e.g. attack) if target is lost or timed out",
             Left = 4,
-            Top = 386,
+            Top = 438,
             AutoSize = true,
             Checked = true
         };
@@ -527,7 +562,7 @@ public class ActionEditDialog : Form
                 ? "💡 사거리 이내에 도달하면 이동 키를 즉시 해제하고 다음 행동(공격 등)을 실행합니다."
                 : "💡 Automatically releases held keys upon arrival and proceeds to next actions.",
             Left = 4,
-            Top = 418,
+            Top = 470,
             Width = 498,
             Height = 32,
             ForeColor = Color.Gray
@@ -537,6 +572,7 @@ public class ActionEditDialog : Form
         {
             lblTrkTarget, btnTrkCapture, btnTrkAddFile, btnTrkRemove, _lstTrackingTargets, _picTrackingPreview,
             _chkTrackFlip, lblTrkAcc, _numTrackAcc, btnTrkRoi, _lblTrackRoi,
+            _chkIgnoreBgEdges, _chkTargetLockOn, _chkVerticalBand, lblVertTol, _numVerticalTol,
             lblPreset, _cboTrackPreset, btnSetArrows, btnSetWasd,
             lblKL, _cboTrackKeyLeft, lblKR, _cboTrackKeyRight, lblKU, _cboTrackKeyUp, lblKD, _cboTrackKeyDown,
             lblDist, _sliderStopDist, _numStopDist, btnPreviewRange,
@@ -550,7 +586,7 @@ public class ActionEditDialog : Form
             Text = ko ? "확인" : "OK",
             DialogResult = DialogResult.OK,
             Left = 330,
-            Top = 524,
+            Top = 580,
             Width = 95,
             Height = 35,
             BackColor = Color.FromArgb(52, 152, 219),
@@ -564,7 +600,7 @@ public class ActionEditDialog : Form
             Text = ko ? "취소" : "Cancel",
             DialogResult = DialogResult.Cancel,
             Left = 435,
-            Top = 524,
+            Top = 580,
             Width = 90,
             Height = 35
         };
@@ -620,10 +656,13 @@ public class ActionEditDialog : Form
         int idx = _cboTrackPreset.SelectedIndex;
         bool useKeyboard = idx != 3;
         bool useVertical = idx == 1 || idx == 2;
+        bool isSideScroller = idx == 0;
         _cboTrackKeyLeft.Enabled = useKeyboard;
         _cboTrackKeyRight.Enabled = useKeyboard;
         _cboTrackKeyUp.Enabled = useKeyboard && useVertical;
         _cboTrackKeyDown.Enabled = useKeyboard && useVertical;
+        _chkVerticalBand.Enabled = isSideScroller;
+        _numVerticalTol.Enabled = isSideScroller && _chkVerticalBand.Checked;
     }
 
     private void ApplyMoveKeyQuickPreset(bool useWasd)
@@ -771,6 +810,10 @@ public class ActionEditDialog : Form
                 ImageBase64 = t.ImageBase64
             }).ToList(),
             AllowFlipHorizontal = _chkTrackFlip.Checked,
+            IgnoreBackgroundEdges = _chkIgnoreBgEdges.Checked,
+            EnableTargetLockOn = _chkTargetLockOn.Checked,
+            RestrictVerticalBand = _chkVerticalBand.Checked,
+            VerticalTolerancePx = (int)_numVerticalTol.Value,
             AccuracyPercent = (double)_numTrackAcc.Value,
             SearchRoi = _workingTrackRoi,
             MovementPreset = (TrackingMovementPreset)Math.Clamp(_cboTrackPreset.SelectedIndex, 0, 3),
@@ -799,6 +842,7 @@ public class ActionEditDialog : Form
             if (preview.ShowDialog() == DialogResult.OK)
             {
                 _numStopDist.Value = Math.Clamp(preview.AdjustedStopDistancePx, 10, 600);
+                _numVerticalTol.Value = Math.Clamp(preview.AdjustedVerticalTolerancePx, 10, 600);
             }
         }
         finally
@@ -978,6 +1022,10 @@ public class ActionEditDialog : Form
         }
         RefreshTrackingTargetList(_workingTemplates.Count > 0 ? 0 : -1);
         _chkTrackFlip.Checked = trk.AllowFlipHorizontal;
+        _chkIgnoreBgEdges.Checked = trk.IgnoreBackgroundEdges;
+        _chkTargetLockOn.Checked = trk.EnableTargetLockOn;
+        _chkVerticalBand.Checked = trk.RestrictVerticalBand;
+        _numVerticalTol.Value = Math.Clamp(trk.VerticalTolerancePx, 10, 600);
         _numTrackAcc.Value = (decimal)Math.Clamp(trk.AccuracyPercent, 40.0, 100.0);
         _workingTrackRoi = trk.SearchRoi;
         _lblTrackRoi.Text = trk.SearchRoi != null

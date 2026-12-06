@@ -28,7 +28,14 @@ public record TargetMatchInfo(
     Rect Bounds,
     double Score,
     string MatchedTemplateName,
-    bool WasFlipped
+    bool WasFlipped,
+    bool IsFilteredByVerticalBand = false,
+    bool IsLockedOn = false
+);
+
+public record TargetScanResult(
+    TargetMatchInfo Primary,
+    List<TargetMatchInfo> AllCandidates
 );
 
 public record TrackingStepDecision(
@@ -116,19 +123,24 @@ public static class TargetTrackerEngine
     }
 
     /// <summary>
-    /// 등록된 다중 목표 템플릿(좌우 반전 포함 옵션) 중 현재 화면에서 가장 적합한 목표를 탐색합니다.
+    /// 등록된 다중 목표 템플릿(좌우 반전 및 배경 테두리 완화 옵션 포함)으로 화면 내 모든 후보를 탐지하고,
+    /// 같은 층(Y축) 필터, 타겟 고정(Lock-On) 편향, 최단 거리 기준을 적용해 최적 목표와 전체 후보 목록을 반환합니다.
     /// </summary>
-    public static TargetMatchInfo FindBestTarget(
+    public static TargetScanResult ScanTargets(
         Mat screen,
         TargetTrackingConfig config,
         OpenCvSharp.Point? playerPos,
         Dictionary<string, Mat> templateCache,
         int originX,
-        int originY)
+        int originY,
+        OpenCvSharp.Point? previousTargetPos = null)
     {
+        var emptyPrimary = new TargetMatchInfo(false, new OpenCvSharp.Point(0, 0), new Rect(), 0.0, "", false);
+        var allCandidates = new List<TargetMatchInfo>();
+
         if (config.TargetTemplates == null || config.TargetTemplates.Count == 0)
         {
-            return new TargetMatchInfo(false, new OpenCvSharp.Point(0, 0), new Rect(), 0.0, "", false);
+            return new TargetScanResult(emptyPrimary, allCandidates);
         }
 
         Rect? roi = config.SearchRoi != null
@@ -139,62 +151,170 @@ public static class TargetTrackerEngine
                 config.SearchRoi.Height)
             : null;
 
-        TargetMatchInfo? best = null;
-        double bestDist = double.MaxValue;
+        bool applyVerticalFilter = config.MovementPreset == TrackingMovementPreset.SideScroller2D &&
+                                   config.RestrictVerticalBand &&
+                                   playerPos.HasValue;
+        int vTol = Math.Max(10, config.VerticalTolerancePx);
 
         for (int i = 0; i < config.TargetTemplates.Count; i++)
         {
             var item = config.TargetTemplates[i];
             string keyPrefix = $"trk_tpl_{i}_{item.Name}";
-            var tpl = GetOrLoadTemplate(templateCache, keyPrefix, item.ImagePath, item.ImageBase64);
-            if (tpl == null) continue;
+            var rawTpl = GetOrLoadTemplate(templateCache, keyPrefix, item.ImagePath, item.ImageBase64);
+            if (rawTpl == null) continue;
 
-            var match = ImageMatcher.Match(screen, tpl, config.AccuracyPercent, roi);
-            ConsiderCandidate(match, tpl, item.Name, false);
+            var (searchTpl, trimX, trimY) = GetEffectiveTemplate(templateCache, keyPrefix, rawTpl, config.IgnoreBackgroundEdges);
+            var matches = ImageMatcher.MatchMultiple(screen, searchTpl, config.AccuracyPercent, roi, maxCandidates: 8);
+            CollectCandidates(matches, rawTpl.Width, rawTpl.Height, trimX, trimY, item.Name, false);
 
             if (config.AllowFlipHorizontal)
             {
                 string flipKey = keyPrefix + "_flipY";
-                if (!templateCache.TryGetValue(flipKey, out var flipped))
+                if (!templateCache.TryGetValue(flipKey, out var flippedRaw) || flippedRaw.IsDisposed || flippedRaw.Empty())
                 {
-                    flipped = new Mat();
-                    Cv2.Flip(tpl, flipped, FlipMode.Y);
-                    templateCache[flipKey] = flipped;
+                    flippedRaw = new Mat();
+                    Cv2.Flip(rawTpl, flippedRaw, FlipMode.Y);
+                    templateCache[flipKey] = flippedRaw;
                 }
-                var flipMatch = ImageMatcher.Match(screen, flipped, config.AccuracyPercent, roi);
-                ConsiderCandidate(flipMatch, flipped, item.Name, true);
+                var (flippedSearch, fTrimX, fTrimY) = GetEffectiveTemplate(templateCache, flipKey, flippedRaw, config.IgnoreBackgroundEdges);
+                var flipMatches = ImageMatcher.MatchMultiple(screen, flippedSearch, config.AccuracyPercent, roi, maxCandidates: 8);
+                CollectCandidates(flipMatches, flippedRaw.Width, flippedRaw.Height, fTrimX, fTrimY, item.Name, true);
             }
         }
 
-        return best ?? new TargetMatchInfo(false, new OpenCvSharp.Point(0, 0), new Rect(), 0.0, "", false);
-
-        void ConsiderCandidate(ImageMatchResult match, Mat tplMat, string name, bool wasFlipped)
+        if (allCandidates.Count == 0)
         {
-            if (!match.Found) return;
+            return new TargetScanResult(emptyPrimary, allCandidates);
+        }
 
-            var center = new OpenCvSharp.Point(
-                match.Location.X + tplMat.Width / 2 + originX,
-                match.Location.Y + tplMat.Height / 2 + originY
-            );
-            var bounds = new Rect(
-                match.Location.X + originX,
-                match.Location.Y + originY,
-                tplMat.Width,
-                tplMat.Height
-            );
+        // 유효 후보(같은 층 필터 통과) 추출
+        var validCandidates = allCandidates.Where(c => !c.IsFilteredByVerticalBand).ToList();
+        if (validCandidates.Count == 0)
+        {
+            return new TargetScanResult(emptyPrimary, allCandidates);
+        }
 
-            double dist = playerPos.HasValue
-                ? Math.Sqrt(Math.Pow(center.X - playerPos.Value.X, 2) + Math.Pow(center.Y - playerPos.Value.Y, 2))
-                : 0.0;
+        // 1순위: 이전 틱에서 추적 중이던 타겟 근처에 있는 후보(Target Lock-On)로 흔들림 방지
+        if (config.EnableTargetLockOn && previousTargetPos.HasValue)
+        {
+            double lockRadius = Math.Max(30, config.LockOnRadiusPx);
+            TargetMatchInfo? lockedBest = null;
+            double lockedDist = double.MaxValue;
 
-            if (best == null ||
-                match.Score > best.Score + 0.03 ||
-                (Math.Abs(match.Score - best.Score) <= 0.03 && dist < bestDist))
+            foreach (var cand in validCandidates)
             {
-                best = new TargetMatchInfo(true, center, bounds, match.Score, name, wasFlipped);
-                bestDist = dist;
+                double distToPrev = EuclideanDist(cand.Center, previousTargetPos.Value);
+                if (distToPrev <= lockRadius && distToPrev < lockedDist)
+                {
+                    lockedBest = cand;
+                    lockedDist = distToPrev;
+                }
+            }
+
+            if (lockedBest != null)
+            {
+                var lockedResult = lockedBest with { IsLockedOn = true };
+                return new TargetScanResult(lockedResult, allCandidates);
             }
         }
+
+        // 2순위: 플레이어 기준점에서 가장 가까운 유효 후보 선택 (거리가 비슷하면 유사도 우선)
+        TargetMatchInfo primary = validCandidates[0];
+        if (playerPos.HasValue)
+        {
+            primary = validCandidates
+                .OrderBy(c => Math.Round(EuclideanDist(c.Center, playerPos.Value) / 25.0))
+                .ThenByDescending(c => c.Score)
+                .First();
+        }
+        else
+        {
+            primary = validCandidates.OrderByDescending(c => c.Score).First();
+        }
+
+        return new TargetScanResult(primary, allCandidates);
+
+        void CollectCandidates(List<ImageMatchResult> foundList, int origW, int origH, int trimX, int trimY, string name, bool wasFlipped)
+        {
+            foreach (var match in foundList)
+            {
+                if (!match.Found) continue;
+
+                int fullX = match.Location.X - trimX + originX;
+                int fullY = match.Location.Y - trimY + originY;
+                var center = new OpenCvSharp.Point(fullX + origW / 2, fullY + origH / 2);
+                var bounds = new Rect(fullX, fullY, origW, origH);
+
+                // 다중 템플릿/좌우반전 간 동일 대상 중복 제거 (반경 50% 이내 중복 시 높은 점수 유지)
+                double dupThreshold = Math.Max(16.0, Math.Min(origW, origH) * 0.55);
+                int existingIdx = allCandidates.FindIndex(c => EuclideanDist(c.Center, center) <= dupThreshold);
+                bool filteredOut = applyVerticalFilter && Math.Abs(center.Y - playerPos!.Value.Y) > vTol;
+
+                var candidate = new TargetMatchInfo(true, center, bounds, match.Score, name, wasFlipped, filteredOut, false);
+                if (existingIdx >= 0)
+                {
+                    if (candidate.Score > allCandidates[existingIdx].Score)
+                    {
+                        allCandidates[existingIdx] = candidate;
+                    }
+                }
+                else
+                {
+                    allCandidates.Add(candidate);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 등록된 다중 목표 템플릿 중 현재 화면에서 가장 적합한 목표 1개를 탐색합니다.
+    /// </summary>
+    public static TargetMatchInfo FindBestTarget(
+        Mat screen,
+        TargetTrackingConfig config,
+        OpenCvSharp.Point? playerPos,
+        Dictionary<string, Mat> templateCache,
+        int originX,
+        int originY,
+        OpenCvSharp.Point? previousTargetPos = null)
+    {
+        return ScanTargets(screen, config, playerPos, templateCache, originX, originY, previousTargetPos).Primary;
+    }
+
+    private static (Mat Template, int TrimX, int TrimY) GetEffectiveTemplate(
+        Dictionary<string, Mat> cache,
+        string baseKey,
+        Mat rawTpl,
+        bool ignoreBackgroundEdges)
+    {
+        if (!ignoreBackgroundEdges || rawTpl.Width < 20 || rawTpl.Height < 20)
+        {
+            return (rawTpl, 0, 0);
+        }
+
+        int trimX = Math.Max(2, (int)Math.Round(rawTpl.Width * 0.12));
+        int trimY = Math.Max(2, (int)Math.Round(rawTpl.Height * 0.12));
+        int innerW = rawTpl.Width - trimX * 2;
+        int innerH = rawTpl.Height - trimY * 2;
+        if (innerW < 10 || innerH < 10)
+        {
+            return (rawTpl, 0, 0);
+        }
+
+        string coreKey = $"{baseKey}_core_{rawTpl.Width}x{rawTpl.Height}";
+        if (!cache.TryGetValue(coreKey, out var coreMat) || coreMat.IsDisposed || coreMat.Empty())
+        {
+            coreMat = new Mat(rawTpl, new Rect(trimX, trimY, innerW, innerH)).Clone();
+            cache[coreKey] = coreMat;
+        }
+        return (coreMat, trimX, trimY);
+    }
+
+    private static double EuclideanDist(OpenCvSharp.Point a, OpenCvSharp.Point b)
+    {
+        double dx = a.X - b.X;
+        double dy = a.Y - b.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
     }
 
     /// <summary>
@@ -436,7 +556,7 @@ public static class TargetTrackerEngine
                     }
                     lastPlayerPos = playerPos.Value;
 
-                    var target = FindBestTarget(frame, config, playerPos, templateCache, origin.OriginX, origin.OriginY);
+                    var target = FindBestTarget(frame, config, playerPos, templateCache, origin.OriginX, origin.OriginY, previousTargetPos: lastTargetPos);
                     if (!target.Found)
                     {
                         targetLostSinceMs ??= elapsed;
