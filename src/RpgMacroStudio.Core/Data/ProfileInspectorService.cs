@@ -378,4 +378,182 @@ public static class ProfileInspectorService
         MacroLayoutEngine.ComputeSmartLayout(profile);
         return profile;
     }
+
+    /// <summary>
+    /// 프로필 내 대상 MoveUntilReached 액션에 이미지 파일(또는 바이트)을 Base64로 안전하게 임베딩합니다.
+    /// </summary>
+    public static (bool Success, string Message, int TemplateCount) AddTargetTemplate(
+        MacroEventProfile profile,
+        byte[] imageBytes,
+        string templateName,
+        string? imagePath = null,
+        string? eventNameFilter = null,
+        bool replaceExisting = false)
+    {
+        if (profile == null) return (false, "프로필이 비어 있습니다.", 0);
+        if (imageBytes == null || imageBytes.Length == 0) return (false, "이미지 데이터가 비어 있습니다.", 0);
+
+        using var decoded = OpenCvSharp.Cv2.ImDecode(imageBytes, OpenCvSharp.ImreadModes.Color);
+        if (decoded.Empty())
+        {
+            return (false, "유효한 이미지 형식이 아닙니다 (PNG/JPG/BMP 필요).", 0);
+        }
+
+        var targetAction = FindTrackingAction(profile, eventNameFilter, out var ownerEvent);
+        if (targetAction == null)
+        {
+            return (false, string.IsNullOrWhiteSpace(eventNameFilter)
+                ? "프로필에 '목표까지 이동(MoveUntilReached)' 액션이 없습니다."
+                : $"이벤트 '{eventNameFilter}'에서 '목표까지 이동(MoveUntilReached)' 액션을 찾을 수 없습니다.", 0);
+        }
+
+        targetAction.TrackingConfig ??= new TargetTrackingConfig();
+        if (replaceExisting)
+        {
+            targetAction.TrackingConfig.TargetTemplates.Clear();
+        }
+
+        string safeName = string.IsNullOrWhiteSpace(templateName)
+            ? $"target_{targetAction.TrackingConfig.TargetTemplates.Count + 1}"
+            : templateName.Trim();
+
+        targetAction.TrackingConfig.TargetTemplates.Add(new TargetTemplateItem
+        {
+            Name = safeName,
+            ImagePath = imagePath,
+            ImageBase64 = Convert.ToBase64String(imageBytes)
+        });
+
+        UpdateTrackingActionDescription(targetAction);
+        return (true, $"이벤트 [{ownerEvent!.Name}]에 목표 이미지 '{safeName}' ({decoded.Width}x{decoded.Height})를 임베딩했습니다.", targetAction.TrackingConfig.TargetTemplates.Count);
+    }
+
+    /// <summary>
+    /// 프로필 내 대상 MoveUntilReached 액션의 추적 파라미터를 일괄 패치합니다.
+    /// </summary>
+    public static (bool Success, string Message) TuneTrackingAction(
+        MacroEventProfile profile,
+        string? eventNameFilter = null,
+        int? stopDistancePx = null,
+        int? verticalTolerancePx = null,
+        bool? restrictVerticalBand = null,
+        double? accuracyPercent = null,
+        int? maxDurationMs = null,
+        TrackingMovementPreset? preset = null,
+        bool? enableTargetLockOn = null,
+        bool? ignoreBackgroundEdges = null,
+        bool? allowFlipHorizontal = null,
+        string? unstuckKey = null)
+    {
+        if (profile == null) return (false, "프로필이 비어 있습니다.");
+
+        var targetAction = FindTrackingAction(profile, eventNameFilter, out var ownerEvent);
+        if (targetAction == null)
+        {
+            return (false, string.IsNullOrWhiteSpace(eventNameFilter)
+                ? "프로필에 '목표까지 이동(MoveUntilReached)' 액션이 없습니다."
+                : $"이벤트 '{eventNameFilter}'에서 '목표까지 이동(MoveUntilReached)' 액션을 찾을 수 없습니다.");
+        }
+
+        var cfg = targetAction.TrackingConfig ??= new TargetTrackingConfig();
+        var changes = new List<string>();
+
+        if (stopDistancePx.HasValue)
+        {
+            cfg.StopDistancePx = Math.Clamp(stopDistancePx.Value, 10, 600);
+            changes.Add($"StopDistancePx={cfg.StopDistancePx}");
+        }
+        if (verticalTolerancePx.HasValue)
+        {
+            cfg.VerticalTolerancePx = Math.Clamp(verticalTolerancePx.Value, 10, 600);
+            changes.Add($"VerticalTolerancePx={cfg.VerticalTolerancePx}");
+        }
+        if (restrictVerticalBand.HasValue)
+        {
+            cfg.RestrictVerticalBand = restrictVerticalBand.Value;
+            changes.Add($"RestrictVerticalBand={cfg.RestrictVerticalBand}");
+        }
+        if (accuracyPercent.HasValue)
+        {
+            cfg.AccuracyPercent = Math.Clamp(accuracyPercent.Value, 40.0, 100.0);
+            changes.Add($"AccuracyPercent={cfg.AccuracyPercent:F1}");
+        }
+        if (maxDurationMs.HasValue)
+        {
+            cfg.MaxDurationMs = Math.Clamp(maxDurationMs.Value, 300, 60000);
+            changes.Add($"MaxDurationMs={cfg.MaxDurationMs}");
+        }
+        if (preset.HasValue)
+        {
+            cfg.MovementPreset = preset.Value;
+            changes.Add($"MovementPreset={cfg.MovementPreset}");
+        }
+        if (enableTargetLockOn.HasValue)
+        {
+            cfg.EnableTargetLockOn = enableTargetLockOn.Value;
+            changes.Add($"EnableTargetLockOn={cfg.EnableTargetLockOn}");
+        }
+        if (ignoreBackgroundEdges.HasValue)
+        {
+            cfg.IgnoreBackgroundEdges = ignoreBackgroundEdges.Value;
+            changes.Add($"IgnoreBackgroundEdges={cfg.IgnoreBackgroundEdges}");
+        }
+        if (allowFlipHorizontal.HasValue)
+        {
+            cfg.AllowFlipHorizontal = allowFlipHorizontal.Value;
+            changes.Add($"AllowFlipHorizontal={cfg.AllowFlipHorizontal}");
+        }
+        if (unstuckKey != null)
+        {
+            cfg.UnstuckKey = unstuckKey;
+            changes.Add($"UnstuckKey={cfg.UnstuckKey}");
+        }
+
+        if (changes.Count == 0)
+        {
+            return (false, "변경할 파라미터 옵션이 하나도 지정되지 않았습니다.");
+        }
+
+        UpdateTrackingActionDescription(targetAction);
+        return (true, $"이벤트 [{ownerEvent!.Name}] 파라미터 갱신: {string.Join(", ", changes)}");
+    }
+
+    private static MacroAction? FindTrackingAction(MacroEventProfile profile, string? eventNameFilter, out MacroEvent? ownerEvent)
+    {
+        ownerEvent = null;
+        foreach (var evt in profile.Events)
+        {
+            if (!string.IsNullOrWhiteSpace(eventNameFilter) &&
+                !evt.Name.Equals(eventNameFilter, StringComparison.OrdinalIgnoreCase) &&
+                !evt.Name.Contains(eventNameFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var act = evt.Actions.FirstOrDefault(a => a.Type == ActionType.MoveUntilReached);
+            if (act != null)
+            {
+                ownerEvent = evt;
+                return act;
+            }
+        }
+        return null;
+    }
+
+    private static void UpdateTrackingActionDescription(MacroAction act)
+    {
+        var cfg = act.TrackingConfig;
+        if (cfg == null) return;
+        bool ko = Localization.IsKorean;
+        string presetTag = cfg.MovementPreset switch
+        {
+            TrackingMovementPreset.TopDown4Way => ko ? "4방향" : "4-Way",
+            TrackingMovementPreset.TopDown8Way => ko ? "8방향" : "8-Way",
+            TrackingMovementPreset.MouseMove => ko ? "마우스" : "Mouse",
+            _ => ko ? "2D좌우" : "2D-LR"
+        };
+        act.Description = ko
+            ? $"🎯 목표까지 이동 ({presetTag}, 사거리 {cfg.StopDistancePx}px, 이미지 {cfg.TargetTemplates.Count}개)"
+            : $"🎯 Move To Target ({presetTag}, Range {cfg.StopDistancePx}px, {cfg.TargetTemplates.Count} img)";
+    }
 }

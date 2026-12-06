@@ -2064,7 +2064,36 @@ public static class SelfTestRunner
                 return false;
             }
 
-            Console.WriteLine($"  ✔ [통과] CLI 프로필 유효성 검증, {ProfileInspectorService.AvailablePresets.Length}대 프리셋 생성 및 유연 JSON 역직렬화 검증 완료 (28개 테스트 완료)");
+            // 4. CLI add-target (Base64 자동 임베딩) 및 tune (추적 파라미터 일괄 패치) 검증
+            var trkProfile = ProfileInspectorService.CreatePresetProfile("tracking", ko: true)!;
+            using (var dummyImg = new Mat(24, 24, MatType.CV_8UC3, new Scalar(40, 210, 90)))
+            {
+                Cv2.ImEncode(".png", dummyImg, out byte[] pngBytes);
+                var (addOk, addMsg, tplCount) = ProfileInspectorService.AddTargetTemplate(trkProfile, pngBytes, "SlimeA", replaceExisting: true);
+                if (!addOk || tplCount != 1)
+                {
+                    Console.WriteLine($"  ❌ [실패] AddTargetTemplate 실패: {addMsg}");
+                    return false;
+                }
+            }
+
+            var (tuneOk, tuneMsg) = ProfileInspectorService.TuneTrackingAction(
+                trkProfile,
+                stopDistancePx: 125,
+                verticalTolerancePx: 85,
+                accuracyPercent: 78.5,
+                preset: TrackingMovementPreset.TopDown8Way,
+                enableTargetLockOn: true,
+                ignoreBackgroundEdges: true
+            );
+            var tunedCfg = trkProfile.Events[0].Actions[0].TrackingConfig!;
+            if (!tuneOk || tunedCfg.StopDistancePx != 125 || tunedCfg.VerticalTolerancePx != 85 || tunedCfg.MovementPreset != TrackingMovementPreset.TopDown8Way)
+            {
+                Console.WriteLine($"  ❌ [실패] TuneTrackingAction 반영 불일치: {tuneMsg}");
+                return false;
+            }
+
+            Console.WriteLine($"  ✔ [통과] CLI 프로필 유효성 검증, {ProfileInspectorService.AvailablePresets.Length}대 프리셋, add-target/tune 패치 및 유연 JSON 역직렬화 검증 완료 (28개 테스트 완료)");
             return true;
         }
         catch (Exception ex)

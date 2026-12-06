@@ -54,6 +54,10 @@ internal static class Program
             "inspect" or "validate" => HandleInspect(rest),
             "scan" => HandleScan(rest),
             "init" => HandleInit(rest),
+            "add-target" => HandleAddTarget(rest),
+            "set-anchor" => HandleSetAnchor(rest),
+            "tune" => HandleTune(rest),
+            "schema" => HandleSchema(rest),
             "test" or "--test" => HandleTest(),
             _ => HandleUnknown(cmd)
         };
@@ -88,15 +92,20 @@ internal static class Program
         Console.WriteLine("  rpgmacro inspect <profile.json> [--json]");
         Console.WriteLine("  rpgmacro scan <profile.json> [--image <screenshot.png>] [--json]");
         Console.WriteLine("  rpgmacro init <template> [-o <output.json>] [--lang ko|en]");
+        Console.WriteLine("  rpgmacro add-target <profile.json> <image.png> [--event <이름>] [--name <라벨>] [--replace]");
+        Console.WriteLine("  rpgmacro set-anchor <profile.json> --mode <center|marker|fixed> [--image <marker.png>] [--offset-x N] [--offset-y N] [--x N] [--y N]");
+        Console.WriteLine("  rpgmacro tune <profile.json> [--event <이름>] [--stop-dist N] [--y-tol N] [--y-band on|off] [--accuracy N] [--timeout N] [--preset 2d|4way|8way|mouse] [--lock-on on|off] [--inner-core on|off] [--flip on|off] [--unstuck Key]");
+        Console.WriteLine("  rpgmacro schema [--json]");
         Console.WriteLine("  rpgmacro test");
         Console.WriteLine("  rpgmacro version | help");
         Console.WriteLine();
         Console.WriteLine($"사용 가능한 init 템플릿: {string.Join(", ", ProfileInspectorService.AvailablePresets)}");
         Console.WriteLine();
-        Console.WriteLine("예시:");
+        Console.WriteLine("예시 (폐루프 자동 튜닝 워크플로우):");
         Console.WriteLine("  rpgmacro init tracking -o hunt.json");
-        Console.WriteLine("  rpgmacro inspect hunt.json");
-        Console.WriteLine("  rpgmacro scan hunt.json --json");
+        Console.WriteLine("  rpgmacro add-target hunt.json monster.png --name Slime");
+        Console.WriteLine("  rpgmacro scan hunt.json --image screen.png --json");
+        Console.WriteLine("  rpgmacro tune hunt.json --stop-dist 85 --y-tol 90 --accuracy 80");
         Console.WriteLine("  rpgmacro run hunt.json --duration 300");
     }
 
@@ -449,10 +458,249 @@ internal static class Program
         return 0;
     }
 
+    private static int HandleAddTarget(string[] args)
+    {
+        var positional = GetPositionalArgs(args, "--event", "-e", "--name", "-n");
+        if (positional.Count < 2)
+        {
+            Console.Error.WriteLine("[오류] 사용법: rpgmacro add-target <profile.json> <image.png> [--event <이름>] [--name <라벨>] [--replace]");
+            return 2;
+        }
+
+        string profilePath = positional[0];
+        string imagePath = positional[1];
+        string? eventFilter = GetOptionValue(args, "--event", "-e");
+        string? customName = GetOptionValue(args, "--name", "-n");
+        bool replace = HasFlag(args, "--replace");
+
+        if (!File.Exists(profilePath))
+        {
+            Console.Error.WriteLine($"[오류] 프로필 파일을 찾을 수 없습니다: '{profilePath}'");
+            return 2;
+        }
+        if (!File.Exists(imagePath))
+        {
+            Console.Error.WriteLine($"[오류] 이미지 파일을 찾을 수 없습니다: '{imagePath}'");
+            return 2;
+        }
+
+        var profile = MacroEventProfileManager.LoadFromString(File.ReadAllText(profilePath, Encoding.UTF8));
+        if (profile == null)
+        {
+            Console.Error.WriteLine("[오류] 프로필을 불러올 수 없습니다.");
+            return 1;
+        }
+
+        byte[] imgBytes = File.ReadAllBytes(imagePath);
+        string label = customName ?? Path.GetFileNameWithoutExtension(imagePath);
+        var (ok, msg, count) = ProfileInspectorService.AddTargetTemplate(profile, imgBytes, label, Path.GetFullPath(imagePath), eventFilter, replace);
+        if (!ok)
+        {
+            Console.Error.WriteLine($"[오류] {msg}");
+            return 1;
+        }
+
+        MacroEventProfileManager.SaveToFile(Path.GetFullPath(profilePath), profile);
+        Console.WriteLine($"[완료] {msg} (총 등록 목표: {count}개)");
+        return 0;
+    }
+
+    private static int HandleSetAnchor(string[] args)
+    {
+        var positional = GetPositionalArgs(args, "--mode", "-m", "--image", "--offset-x", "--offset-y", "--x", "--y", "--accuracy");
+        if (positional.Count < 1)
+        {
+            Console.Error.WriteLine("[오류] 사용법: rpgmacro set-anchor <profile.json> --mode <center|marker|fixed> [옵션]");
+            return 2;
+        }
+
+        string profilePath = positional[0];
+        if (!File.Exists(profilePath))
+        {
+            Console.Error.WriteLine($"[오류] 프로필 파일을 찾을 수 없습니다: '{profilePath}'");
+            return 2;
+        }
+
+        var profile = MacroEventProfileManager.LoadFromString(File.ReadAllText(profilePath, Encoding.UTF8));
+        if (profile == null)
+        {
+            Console.Error.WriteLine("[오류] 프로필을 불러올 수 없습니다.");
+            return 1;
+        }
+
+        string? modeStr = GetOptionValue(args, "--mode", "-m");
+        if (!string.IsNullOrWhiteSpace(modeStr))
+        {
+            profile.PlayerAnchor.Mode = modeStr.Trim().ToLowerInvariant() switch
+            {
+                "marker" or "imagemarker" or "image" => PlayerAnchorMode.ImageMarker,
+                "fixed" or "fixedcoordinate" or "coord" => PlayerAnchorMode.FixedCoordinate,
+                _ => PlayerAnchorMode.ScreenCenter
+            };
+        }
+
+        if (int.TryParse(GetOptionValue(args, "--offset-x"), out int ox)) profile.PlayerAnchor.OffsetX = ox;
+        if (int.TryParse(GetOptionValue(args, "--offset-y"), out int oy)) profile.PlayerAnchor.OffsetY = oy;
+        if (int.TryParse(GetOptionValue(args, "--x"), out int fx)) profile.PlayerAnchor.FixedX = fx;
+        if (int.TryParse(GetOptionValue(args, "--y"), out int fy)) profile.PlayerAnchor.FixedY = fy;
+        if (double.TryParse(GetOptionValue(args, "--accuracy"), out double acc)) profile.PlayerAnchor.MarkerAccuracyPercent = Math.Clamp(acc, 40.0, 100.0);
+
+        string? markerImg = GetOptionValue(args, "--image");
+        if (!string.IsNullOrWhiteSpace(markerImg))
+        {
+            if (!File.Exists(markerImg))
+            {
+                Console.Error.WriteLine($"[오류] 마커 이미지 파일을 찾을 수 없습니다: '{markerImg}'");
+                return 2;
+            }
+            byte[] bytes = File.ReadAllBytes(markerImg);
+            using var decoded = Cv2.ImDecode(bytes, ImreadModes.Color);
+            if (decoded.Empty())
+            {
+                Console.Error.WriteLine($"[오류] 유효한 마커 이미지가 아닙니다: '{markerImg}'");
+                return 1;
+            }
+            profile.PlayerAnchor.MarkerImagePath = Path.GetFullPath(markerImg);
+            profile.PlayerAnchor.MarkerImageBase64 = Convert.ToBase64String(bytes);
+            profile.PlayerAnchor.Mode = PlayerAnchorMode.ImageMarker;
+        }
+
+        MacroEventProfileManager.SaveToFile(Path.GetFullPath(profilePath), profile);
+        Console.WriteLine($"[완료] 캐릭터 기준점 설정 저장: Mode={profile.PlayerAnchor.Mode}, Offset=({profile.PlayerAnchor.OffsetX},{profile.PlayerAnchor.OffsetY}), Fixed=({profile.PlayerAnchor.FixedX},{profile.PlayerAnchor.FixedY})");
+        return 0;
+    }
+
+    private static int HandleTune(string[] args)
+    {
+        var valueOpts = new[] { "--event", "-e", "--stop-dist", "--y-tol", "--y-band", "--accuracy", "--timeout", "--preset", "--lock-on", "--inner-core", "--flip", "--unstuck" };
+        var positional = GetPositionalArgs(args, valueOpts);
+        if (positional.Count < 1)
+        {
+            Console.Error.WriteLine("[오류] 사용법: rpgmacro tune <profile.json> [--stop-dist N] [--y-tol N] [--accuracy N] ...");
+            return 2;
+        }
+
+        string profilePath = positional[0];
+        if (!File.Exists(profilePath))
+        {
+            Console.Error.WriteLine($"[오류] 프로필 파일을 찾을 수 없습니다: '{profilePath}'");
+            return 2;
+        }
+
+        var profile = MacroEventProfileManager.LoadFromString(File.ReadAllText(profilePath, Encoding.UTF8));
+        if (profile == null)
+        {
+            Console.Error.WriteLine("[오류] 프로필을 불러올 수 없습니다.");
+            return 1;
+        }
+
+        int? stopDist = int.TryParse(GetOptionValue(args, "--stop-dist"), out int sd) ? sd : null;
+        int? yTol = int.TryParse(GetOptionValue(args, "--y-tol"), out int yt) ? yt : null;
+        bool? yBand = ParseBoolOption(GetOptionValue(args, "--y-band"));
+        double? acc = double.TryParse(GetOptionValue(args, "--accuracy"), out double ac) ? ac : null;
+        int? timeout = int.TryParse(GetOptionValue(args, "--timeout"), out int tm) ? tm : null;
+        bool? lockOn = ParseBoolOption(GetOptionValue(args, "--lock-on"));
+        bool? innerCore = ParseBoolOption(GetOptionValue(args, "--inner-core"));
+        bool? flip = ParseBoolOption(GetOptionValue(args, "--flip"));
+        string? unstuck = GetOptionValue(args, "--unstuck");
+        string? eventFilter = GetOptionValue(args, "--event", "-e");
+
+        TrackingMovementPreset? preset = null;
+        string? presetStr = GetOptionValue(args, "--preset");
+        if (!string.IsNullOrWhiteSpace(presetStr))
+        {
+            preset = presetStr.Trim().ToLowerInvariant() switch
+            {
+                "4way" or "topdown4way" => TrackingMovementPreset.TopDown4Way,
+                "8way" or "topdown8way" => TrackingMovementPreset.TopDown8Way,
+                "mouse" or "mousemove" => TrackingMovementPreset.MouseMove,
+                _ => TrackingMovementPreset.SideScroller2D
+            };
+        }
+
+        var (ok, msg) = ProfileInspectorService.TuneTrackingAction(
+            profile,
+            eventNameFilter: eventFilter,
+            stopDistancePx: stopDist,
+            verticalTolerancePx: yTol,
+            restrictVerticalBand: yBand,
+            accuracyPercent: acc,
+            maxDurationMs: timeout,
+            preset: preset,
+            enableTargetLockOn: lockOn,
+            ignoreBackgroundEdges: innerCore,
+            allowFlipHorizontal: flip,
+            unstuckKey: unstuck
+        );
+
+        if (!ok)
+        {
+            Console.Error.WriteLine($"[오류] {msg}");
+            return 1;
+        }
+
+        MacroEventProfileManager.SaveToFile(Path.GetFullPath(profilePath), profile);
+        Console.WriteLine($"[완료] {msg}");
+        return 0;
+    }
+
+    private static int HandleSchema(string[] args)
+    {
+        var schemaObj = new
+        {
+            version = VersionInfo.CurrentVersion,
+            rootModel = "MacroEventProfile",
+            presets = ProfileInspectorService.AvailablePresets,
+            enums = new
+            {
+                TriggerType = Enum.GetNames(typeof(TriggerType)),
+                ActionType = Enum.GetNames(typeof(ActionType)),
+                KeyStrokeMode = Enum.GetNames(typeof(KeyStrokeMode)),
+                MouseStrokeMode = Enum.GetNames(typeof(MouseStrokeMode)),
+                MouseButtonType = Enum.GetNames(typeof(MouseButtonType)),
+                MouseTargetMode = Enum.GetNames(typeof(MouseTargetMode)),
+                PlayerAnchorMode = Enum.GetNames(typeof(PlayerAnchorMode)),
+                TrackingMovementPreset = Enum.GetNames(typeof(TrackingMovementPreset)),
+                ComparisonOperator = Enum.GetNames(typeof(ComparisonOperator)),
+                VariableOperator = Enum.GetNames(typeof(VariableOperator)),
+                VariableComparison = Enum.GetNames(typeof(VariableComparison))
+            },
+            runtimeBlackboardVariables = new[] { "_last_target_x", "_last_target_y", "_last_target_dist" }
+        };
+
+        Console.WriteLine(JsonSerializer.Serialize(schemaObj, JsonOutOptions));
+        return 0;
+    }
+
     private static int HandleTest()
     {
         bool ok = SelfTestRunner.RunAllTests();
         return ok ? 0 : 1;
+    }
+
+    private static bool? ParseBoolOption(string? val)
+    {
+        if (string.IsNullOrWhiteSpace(val)) return null;
+        string s = val.Trim().ToLowerInvariant();
+        if (s is "true" or "on" or "1" or "yes") return true;
+        if (s is "false" or "off" or "0" or "no") return false;
+        return null;
+    }
+
+    private static List<string> GetPositionalArgs(string[] args, params string[] optionsWithValues)
+    {
+        var result = new List<string>();
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (optionsWithValues.Any(o => args[i].Equals(o, StringComparison.OrdinalIgnoreCase)))
+            {
+                i++; // skip option value
+                continue;
+            }
+            if (args[i].StartsWith("-")) continue;
+            result.Add(args[i]);
+        }
+        return result;
     }
 
     private static bool HasFlag(string[] args, params string[] flags) =>
