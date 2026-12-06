@@ -1101,6 +1101,7 @@ public partial class MainForm
         StyleFlatBtn(_btnAddStateNode, btnBg, btnFg, btnBorder);
         StyleFlatBtn(_btnAddEventToNode, btnBg, btnFg, btnBorder);
         StyleFlatBtn(_btnAutoLayout, btnBg, btnFg, btnBorder);
+        StyleFlatBtn(_btnPlayerAnchor, btnBg, btnFg, btnBorder);
         StyleFlatBtn(_btnSettings, btnBg, btnFg, btnBorder);
         StyleFlatBtn(_btnToggleInspector, btnBg, btnFg, btnBorder);
         UpdateViewTabButtons();

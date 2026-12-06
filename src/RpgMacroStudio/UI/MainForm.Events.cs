@@ -290,9 +290,23 @@ public partial class MainForm
         SyncAndRefreshAllViews();
     }
 
+    private void OpenPlayerAnchorDialog()
+    {
+        using var dlg = new PlayerAnchorDialog(_profile.PlayerAnchor);
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            RecordUndo(Localization.IsKorean ? "캐릭터 기준점(Anchor) 변경" : "Edit Player Anchor");
+            _profile.PlayerAnchor = dlg.AnchorConfig;
+            _isDirty = true;
+            Log(Localization.IsKorean
+                ? $"🧭 캐릭터 기준점 설정 저장됨: [{_profile.PlayerAnchor.Mode}]"
+                : $"🧭 Player anchor updated: [{_profile.PlayerAnchor.Mode}]");
+        }
+    }
+
     private void EditSpecificAction(MacroEvent evt, MacroAction action)
     {
-        using var dlg = new ActionEditDialog(action);
+        using var dlg = new ActionEditDialog(action, _profile.States, _profile.PlayerAnchor);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             RecordUndo(Localization.IsKorean ? $"행동 수정 ({dlg.ActionData.Type})" : $"Edit Action ({dlg.ActionData.Type})");
@@ -304,7 +318,7 @@ public partial class MainForm
 
     private void AddSpecificAction(MacroEvent evt)
     {
-        using var dlg = new ActionEditDialog();
+        using var dlg = new ActionEditDialog(null, _profile.States, _profile.PlayerAnchor);
         if (dlg.ShowDialog(this) == DialogResult.OK)
         {
             RecordUndo(Localization.IsKorean ? $"행동 추가 ({dlg.ActionData.Type})" : $"Add Action ({dlg.ActionData.Type})");

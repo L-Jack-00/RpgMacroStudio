@@ -641,6 +641,44 @@ public class EventMacroHarness
                 case ActionType.ChangeState:
                     ChangeState(action.TargetState);
                     break;
+
+                case ActionType.MoveUntilReached:
+                {
+                    var cfg = action.TrackingConfig ?? new TargetTrackingConfig();
+                    Log($"  - 🎯 [목표까지 이동] 시각 추적 시작 (사거리: {cfg.StopDistancePx}px, 최대: {cfg.MaxDurationMs}ms)");
+                    var trackResult = TargetTrackerEngine.ExecuteMoveUntilReached(
+                        cfg,
+                        _profile.PlayerAnchor ?? new PlayerAnchorConfig(),
+                        _templateCache,
+                        RuntimeVariables,
+                        shouldCancel: () => ct.IsCancellationRequested || EmergencyStop.IsTriggered || !_isRunning,
+                        isPaused: () => IsPaused,
+                        pauseEvent: _pauseEvent,
+                        log: Log
+                    );
+
+                    if (trackResult.Outcome == TrackingOutcome.Reached)
+                    {
+                        if (!string.IsNullOrWhiteSpace(cfg.OnReachedState))
+                        {
+                            ChangeState(cfg.OnReachedState);
+                            return;
+                        }
+                    }
+                    else if (trackResult.Outcome != TrackingOutcome.Cancelled)
+                    {
+                        if (!string.IsNullOrWhiteSpace(cfg.OnFailedState))
+                        {
+                            ChangeState(cfg.OnFailedState);
+                            return;
+                        }
+                        if (cfg.AbortEventOnFailed)
+                        {
+                            return;
+                        }
+                    }
+                    break;
+                }
             }
         }
     }

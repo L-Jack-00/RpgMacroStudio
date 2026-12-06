@@ -197,6 +197,7 @@ public static class Localization
             "TooltipRedo" => ko ? "↷ 다시 실행 (Ctrl+Y / Ctrl+Shift+Z)" : "↷ Redo (Ctrl+Y / Ctrl+Shift+Z)",
             "LblHumanizerDelay" => ko ? "휴머나이저 지연 편차: {0} ms" : "Humanizer Delay Jitter: {0} ms",
             "TooltipHumanizer" => ko ? "자연스러운 인간 모사를 위한 입력 딜레이 편차 (0~54ms, 0ms=기계적)" : "Random delay jitter for natural human-like input (0~54ms, 0ms=exact mechanical)",
+            "TooltipPlayerAnchor" => ko ? "내 캐릭터 기준점(Anchor) 설정 (목표까지 이동 원점)" : "Player Character Anchor Settings (Target Tracking Origin)",
 
             _ => key
         };

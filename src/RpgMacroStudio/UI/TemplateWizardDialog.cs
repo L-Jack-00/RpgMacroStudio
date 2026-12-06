@@ -213,7 +213,7 @@ public class TemplateWizardDialog : Form
     private void RenderStep2_ChooseTemplate(bool ko)
     {
         _lblTitle.Text = ko ? "📦 2단계: 실전 매크로 템플릿 선택" : "📦 Step 2: Choose Preset Template";
-        _lblSubtitle.Text = ko ? "가장 자주 사용되는 5대 표준 시나리오 중 하나를 선택하세요" : "Select one of the 5 battle-tested real-world macro templates";
+        _lblSubtitle.Text = ko ? "가장 자주 사용되는 6대 표준 시나리오 중 하나를 선택하세요" : "Select one of the 6 battle-tested real-world macro templates";
 
         var pnl = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(10) };
 
@@ -223,7 +223,8 @@ public class TemplateWizardDialog : Form
             "🔄 " + (ko ? "주기적 버프 스킬 유지" : "Periodic Buff Skill Keeper"),
             "🎣 " + (ko ? "반응형 자동 낚시 / 채집" : "Responsive Auto Fishing / Gathering"),
             "🏃 " + (ko ? "사냥터 ➔ 마을 왕복 FSM 상태전이" : "Hunting ➔ Town Roundtrip FSM"),
-            "⚡ " + (ko ? "단순 반복 키/마우스 루프" : "Simple Repetitive Keystroke Loop")
+            "⚡ " + (ko ? "단순 반복 키/마우스 루프" : "Simple Repetitive Keystroke Loop"),
+            "🎯 " + (ko ? "몬스터 추적 후 자동 공격 (목표까지 이동)" : "Track Monster & Auto Attack (Move Until Reached)")
         };
 
         string[] descs = new[]
@@ -242,12 +243,15 @@ public class TemplateWizardDialog : Form
                 : "Full FSM demo that switches from 'Hunting' state to 'Town' state upon danger, rests, and transitions back.",
             ko
                 ? "복잡한 조건 없이 지정한 키나 마우스 클릭을 정해진 간격마다 무한히 누르는 가장 기초적이고 가벼운 오토 매크로입니다."
-                : "The simplest unconditional macro that fires designated keystrokes or mouse clicks at fixed intervals."
+                : "The simplest unconditional macro that fires designated keystrokes or mouse clicks at fixed intervals.",
+            ko
+                ? "화면에 포착된 몬스터의 위치를 실시간 추적하여 사거리 이내로 접근한 뒤, 이동을 멈추고 공격 스킬을 시전하는 시각 추적 템플릿입니다."
+                : "Tracks target monster position on screen in real-time, approaches within stop distance, releases movement keys, and fires attack skills."
         };
 
         var radioButtons = new List<CustomRadioButton>();
         int top = 10;
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < titles.Length; i++)
         {
             int idx = i;
             var card = new Panel
@@ -488,6 +492,18 @@ public class TemplateWizardDialog : Form
                 _numParam1.Value = 500;
                 _lblParam2.Text = ko ? "키 누름 유지 (ms):" : "Key Hold Time (ms):";
                 _numParam2.Value = 40;
+                break;
+
+            case 5: // 몬스터 추적 후 자동 공격
+                titleLabel.Text = ko ? "선택됨: 🎯 [몬스터 추적 후 자동 공격]" : "Selected: 🎯 [Track Monster & Auto Attack]";
+                _lblKey1.Text = ko ? "도달 시 공격 키:" : "Attack Key on Reach:";
+                _cboKey1.Text = "D1";
+                _lblKey2.Text = ko ? "끼임 복구(점프) 키:" : "Unstuck Jump Key:";
+                _cboKey2.Text = "Space";
+                _lblParam1.Text = ko ? "도달 사거리 (px):" : "Stop Distance (px):";
+                _numParam1.Value = 90;
+                _lblParam2.Text = ko ? "최대 추적 시간 (ms):" : "Max Track Timeout (ms):";
+                _numParam2.Value = 3000;
                 break;
         }
     }
@@ -762,6 +778,78 @@ public class TemplateWizardDialog : Form
                     Description = ko ? $"[{key1}] 입력 ({param1}ms 주기)" : $"Press [{key1}]"
                 });
                 profile.Events.Add(evtLoop);
+                break;
+
+            case 5: // 몬스터 추적 후 자동 공격
+                profile.ProfileName = ko ? "몬스터 추적 및 자동 공격 프로필" : "Monster Tracking & Auto Attack Profile";
+                profile.PlayerAnchor = new PlayerAnchorConfig { Mode = PlayerAnchorMode.ScreenCenter };
+                string stTrack = ko ? "추적 사냥" : "Track Hunting";
+                string stPatrol = ko ? "순찰 탐색" : "Patrol Search";
+                profile.States.Add("전역 (Global)");
+                profile.States.Add(stTrack);
+                profile.States.Add(stPatrol);
+                profile.InitialState = stTrack;
+
+                var evtTrack = new MacroEvent
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Name = ko ? "몬스터 접근 및 자동 공격" : "Approach Monster & Attack",
+                    StateTag = stTrack,
+                    IsEnabled = true,
+                    IsParallel = false
+                };
+                evtTrack.Triggers.Add(new MacroTrigger { Type = TriggerType.Always });
+                evtTrack.Actions.Add(new MacroAction
+                {
+                    Type = ActionType.MoveUntilReached,
+                    Description = ko ? $"🎯 목표까지 이동 (2D좌우, 사거리 {param1}px)" : $"🎯 Move To Target (2D-LR, Range {param1}px)",
+                    TrackingConfig = new TargetTrackingConfig
+                    {
+                        MovementPreset = TrackingMovementPreset.SideScroller2D,
+                        StopDistancePx = Math.Clamp(param1, 10, 600),
+                        MaxDurationMs = Math.Clamp(param2, 300, 60000),
+                        UnstuckKey = key2,
+                        AllowFlipHorizontal = true,
+                        AccuracyPercent = 82.0,
+                        OnFailedState = stPatrol,
+                        AbortEventOnFailed = true
+                    }
+                });
+                evtTrack.Actions.Add(new MacroAction
+                {
+                    Type = ActionType.KeyPress,
+                    Key = key1,
+                    HoldTimeMs = 40,
+                    PostDelayMs = 250,
+                    Description = ko ? $"도달 완료! 공격 [{key1}]" : $"Reached! Attack [{key1}]"
+                });
+                profile.Events.Add(evtTrack);
+
+                var evtPatrol = new MacroEvent
+                {
+                    Id = Guid.NewGuid().ToString(),
+                    Name = ko ? "주변 순찰 후 재추적" : "Brief Patrol & Resume Tracking",
+                    StateTag = stPatrol,
+                    IsEnabled = true,
+                    IsParallel = false
+                };
+                evtPatrol.Triggers.Add(new MacroTrigger { Type = TriggerType.Always });
+                evtPatrol.Actions.Add(new MacroAction
+                {
+                    Type = ActionType.KeyPress,
+                    Key = "Right",
+                    KeyMode = KeyStrokeMode.KeyDownUp,
+                    HoldTimeMs = 450,
+                    PostDelayMs = 150,
+                    Description = ko ? "순찰 이동 [Right]" : "Patrol Move [Right]"
+                });
+                evtPatrol.Actions.Add(new MacroAction
+                {
+                    Type = ActionType.ChangeState,
+                    TargetState = stTrack,
+                    Description = ko ? $"상태 전이 ➔ [{stTrack}]" : $"Change State ➔ [{stTrack}]"
+                });
+                profile.Events.Add(evtPatrol);
                 break;
         }
 

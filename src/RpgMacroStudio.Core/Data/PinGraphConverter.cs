@@ -239,8 +239,14 @@ public static class PinGraphConverter
                             },
                             ActionType.VariableControl => $"🔢 변수: {act.VariableName} = {act.VariableValue}",
                             ActionType.ChangeState => $"🔄 상태 전이: [{act.TargetState}]",
+                            ActionType.MoveUntilReached => Localization.IsKorean
+                                ? $"🎯 목표까지 이동 ({act.TrackingConfig?.StopDistancePx ?? 80}px)"
+                                : $"🎯 Move To Target ({act.TrackingConfig?.StopDistancePx ?? 80}px)",
                             _ => "⚡ 행동"
                         };
+
+                        float defaultActW = act.Type == ActionType.MoveUntilReached ? 250f : 220f;
+                        float defaultActH = act.Type == ActionType.MoveUntilReached ? 96f : 80f;
 
                         actNode = new GraphNode(actTitle, act.Type == ActionType.ChangeState ? GraphNodeType.ChangeState : GraphNodeType.Action, actionOffsetX, actionOffsetY)
                         {
@@ -248,8 +254,8 @@ public static class PinGraphConverter
                             StateTag = state,
                             ActionData = act,
                             IsEnabled = evt.IsEnabled,
-                            Width = 220,
-                            Height = 80,
+                            Width = defaultActW,
+                            Height = defaultActH,
                             Description = act.Description
                         };
 
@@ -268,9 +274,23 @@ public static class PinGraphConverter
                     }
 
                     var actFlowIn = GraphPin.CreateFlowIn("In ▶");
-                    var actFlowOut = GraphPin.CreateFlowOut("Next ▶");
                     actNode.InputPins.Add(actFlowIn);
-                    actNode.OutputPins.Add(actFlowOut);
+
+                    GraphPin actFlowOut;
+                    if (actNode.ActionData?.Type == ActionType.MoveUntilReached)
+                    {
+                        bool ko = Localization.IsKorean;
+                        var reachedPin = GraphPin.CreateBranchOut(ko ? "도달 ✔" : "Reached ✔", true);
+                        var failedPin = GraphPin.CreateBranchOut(ko ? "실패 ✖" : "Failed ✖", false);
+                        actNode.OutputPins.Add(reachedPin);
+                        actNode.OutputPins.Add(failedPin);
+                        actFlowOut = reachedPin;
+                    }
+                    else
+                    {
+                        actFlowOut = GraphPin.CreateFlowOut("Next ▶");
+                        actNode.OutputPins.Add(actFlowOut);
+                    }
 
                     // 마우스 클릭 노드인 경우 좌표 데이터 입력 핀 추가
                     if (actNode.ActionData?.Type == ActionType.MouseClick)

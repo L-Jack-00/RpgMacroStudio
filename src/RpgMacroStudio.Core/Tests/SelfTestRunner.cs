@@ -56,11 +56,12 @@ public static class SelfTestRunner
         allPassed &= TestKeySequenceFoldingAndSizeAwareAutoLayout();
         allPassed &= TestMouseStrokeModesAndNoNodesHighlight();
         allPassed &= TestPrecisionLoopControllerAndDriftCompensation();
+        allPassed &= TestTargetTrackingAndVisualServoing();
 
         if (allPassed)
         {
             Console.ForegroundColor = ConsoleColor.Green;
-            Console.WriteLine("\n🎉 [모든 테스트 통과] 33개 핵심 모듈 검증 성공! v5.4.0 폐루프 틱 제어기(PrecisionLoopController), 지연 드리프트 자동 보정 및 맹점 레이더 무결성 검증 완료.");
+            Console.WriteLine("\n🎉 [모든 테스트 통과] 34개 핵심 모듈 검증 성공! v5.5.0-test 목표까지 이동(시각 추적), 캐릭터 기준점, 2분기 핀 및 끼임 복구 무결성 검증 완료.");
             Console.ResetColor();
         }
         else
@@ -2635,6 +2636,215 @@ public static class SelfTestRunner
         catch (Exception ex)
         {
             Console.WriteLine($"  ❌ [예외] 폐루프 제어기 테스트 실패: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static bool TestTargetTrackingAndVisualServoing()
+    {
+        Console.WriteLine("\n[테스트 34] v5.5.0-test 목표까지 이동(TargetTrackerEngine) 폐루프 시각 추적, 반전 감지, 끼임 복구 및 2분기 핀 검증");
+        try
+        {
+            // 1. 모델 직렬화/역직렬화 및 하위 호환 검증
+            var profile = new MacroEventProfile
+            {
+                States = new List<string> { "Global", "추적", "순찰" },
+                InitialState = "추적",
+                PlayerAnchor = new PlayerAnchorConfig { Mode = PlayerAnchorMode.ScreenCenter, OffsetX = 5, OffsetY = -10 }
+            };
+            var trkAct = new MacroAction
+            {
+                Type = ActionType.MoveUntilReached,
+                Description = "🎯 목표까지 이동 (2D좌우, 사거리 80px)",
+                TrackingConfig = new TargetTrackingConfig
+                {
+                    MovementPreset = TrackingMovementPreset.SideScroller2D,
+                    StopDistancePx = 80,
+                    MaxDurationMs = 2000,
+                    UnstuckKey = "Space",
+                    OnFailedState = "순찰"
+                }
+            };
+            var evt = new MacroEvent
+            {
+                Id = "evt_track_34",
+                Name = "몬스터 추적",
+                StateTag = "추적",
+                Triggers = new List<MacroTrigger> { new MacroTrigger { Type = TriggerType.Always } },
+                Actions = new List<MacroAction> { trkAct, new MacroAction { Type = ActionType.KeyPress, Key = "D1" } }
+            };
+            profile.Events.Add(evt);
+
+            string json = JsonSerializer.Serialize(profile);
+            var restored = JsonSerializer.Deserialize<MacroEventProfile>(json);
+            if (restored == null || restored.PlayerAnchor.OffsetX != 5 || restored.Events[0].Actions[0].TrackingConfig?.StopDistancePx != 80)
+            {
+                Console.WriteLine("  ❌ [실패] PlayerAnchor / TargetTrackingConfig 직렬화 불일치");
+                return false;
+            }
+
+            // 2. PinGraphConverter 2-Way 분기 핀(도달 ✔ / 실패 ✖) 검증
+            var graph = PinGraphConverter.FromProfile(restored);
+            var trackNode = graph.Nodes.FirstOrDefault(n => n.ActionData?.Type == ActionType.MoveUntilReached);
+            if (trackNode == null)
+            {
+                Console.WriteLine("  ❌ [실패] 핀 그래프에서 MoveUntilReached 노드를 찾을 수 없음");
+                return false;
+            }
+            bool hasReachedPin = trackNode.OutputPins.Any(p => p.IsBranchPin && p.BranchCondition);
+            bool hasFailedPin = trackNode.OutputPins.Any(p => p.IsBranchPin && !p.BranchCondition);
+            if (!hasReachedPin || !hasFailedPin)
+            {
+                Console.WriteLine("  ❌ [실패] MoveUntilReached 노드의 도달(✔)/실패(✖) 2분기 핀 누락");
+                return false;
+            }
+
+            // 3. 비대칭 몬스터 스프라이트 생성 및 폐루프 접근 시뮬레이션 (좌우 반전 포함)
+            using var sprite = new Mat(30, 30, MatType.CV_8UC3, new Scalar(20, 20, 20));
+            Cv2.Rectangle(sprite, new Rect(2, 4, 10, 22), new Scalar(30, 200, 240), -1);
+            Cv2.Circle(sprite, new Point(22, 12), 5, new Scalar(40, 40, 240), -1);
+            Cv2.ImEncode(".png", sprite, out byte[] spriteBytes);
+            string spriteBase64 = Convert.ToBase64String(spriteBytes);
+
+            var cfg = new TargetTrackingConfig
+            {
+                TargetTemplates = new List<TargetTemplateItem>
+                {
+                    new TargetTemplateItem { Name = "SyntheticSlime", ImageBase64 = spriteBase64 }
+                },
+                AllowFlipHorizontal = true,
+                AccuracyPercent = 80.0,
+                MovementPreset = TrackingMovementPreset.SideScroller2D,
+                KeyLeft = "Left",
+                KeyRight = "Right",
+                StopDistancePx = 80,
+                MaxDurationMs = 3000,
+                TargetLostGraceMs = 120,
+                StuckCheckMs = 300,
+                UnstuckKey = "Space",
+                TickIntervalMs = 20
+            };
+            var anchor = new PlayerAnchorConfig { Mode = PlayerAnchorMode.ScreenCenter };
+            var cache = new Dictionary<string, Mat>();
+            var runtimeVars = new System.Collections.Concurrent.ConcurrentDictionary<string, double>();
+
+            // 시나리오 A: 몬스터(좌우 반전 상태)가 X=560 -> 490 -> 420 -> 370 (플레이어 중앙 X=320)으로 접근
+            int[] targetXs = { 560, 490, 420, 370 };
+            int frameIdx = 0;
+            int rightDownCount = 0;
+            int rightUpCount = 0;
+
+            using var flippedSprite = new Mat();
+            Cv2.Flip(sprite, flippedSprite, FlipMode.Y);
+
+            var resApproach = TargetTrackerEngine.ExecuteMoveUntilReached(
+                cfg,
+                anchor,
+                cache,
+                runtimeVars,
+                shouldCancel: () => false,
+                isPaused: () => false,
+                pauseEvent: null,
+                screenProvider: () =>
+                {
+                    var mat = new Mat(400, 640, MatType.CV_8UC3, new Scalar(15, 20, 30));
+                    int tx = targetXs[Math.Min(frameIdx, targetXs.Length - 1)];
+                    frameIdx++;
+                    using var roiView = new Mat(mat, new Rect(tx - 15, 185, 30, 30));
+                    flippedSprite.CopyTo(roiView);
+                    return mat;
+                },
+                originOverride: (0, 0),
+                keyDownAction: k => { if (k == System.Windows.Forms.Keys.Right) rightDownCount++; },
+                keyUpAction: k => { if (k == System.Windows.Forms.Keys.Right) rightUpCount++; },
+                keyTapAction: _ => { }
+            );
+
+            if (resApproach.Outcome != TrackingOutcome.Reached)
+            {
+                Console.WriteLine($"  ❌ [실패] 접근 시뮬레이션 도달 실패 (결과: {resApproach.Outcome})");
+                return false;
+            }
+            if (rightDownCount != 1 || rightUpCount != 1)
+            {
+                Console.WriteLine($"  ❌ [실패] 방향키 상태 유지/해제 불일치 (Down={rightDownCount}, Up={rightUpCount}, 기대: 1/1)");
+                return false;
+            }
+
+            // 시나리오 B: 끼임 감지(고정 거리) -> 점프 키 1회 이상 발동 + 타임아웃 시 키 정상 해제 검증
+            int stuckJumpCount = 0;
+            int heldBalance = 0;
+            var stuckCfg = new TargetTrackingConfig
+            {
+                TargetTemplates = cfg.TargetTemplates,
+                AllowFlipHorizontal = false,
+                AccuracyPercent = 80.0,
+                MovementPreset = TrackingMovementPreset.SideScroller2D,
+                StopDistancePx = 60,
+                MaxDurationMs = 550,
+                StuckCheckMs = 300,
+                StuckMinProgressPx = 15,
+                UnstuckKey = "Space",
+                TickIntervalMs = 20
+            };
+
+            var resStuck = TargetTrackerEngine.ExecuteMoveUntilReached(
+                stuckCfg,
+                anchor,
+                cache,
+                runtimeVars,
+                shouldCancel: () => false,
+                isPaused: () => false,
+                pauseEvent: null,
+                screenProvider: () =>
+                {
+                    var mat = new Mat(400, 640, MatType.CV_8UC3, new Scalar(15, 20, 30));
+                    using var roiView = new Mat(mat, new Rect(550 - 15, 185, 30, 30));
+                    sprite.CopyTo(roiView);
+                    return mat;
+                },
+                originOverride: (0, 0),
+                keyDownAction: _ => heldBalance++,
+                keyUpAction: _ => heldBalance--,
+                keyTapAction: k => { if (k == System.Windows.Forms.Keys.Space) stuckJumpCount++; }
+            );
+
+            if (resStuck.Outcome != TrackingOutcome.Timeout || stuckJumpCount < 1 || heldBalance != 0)
+            {
+                Console.WriteLine($"  ❌ [실패] 끼임 복구/타임아웃 안전 해제 검증 실패 (Outcome={resStuck.Outcome}, Jump={stuckJumpCount}, HeldBalance={heldBalance})");
+                return false;
+            }
+
+            // 시나리오 C: 목표 유실 유예 후 TargetLost 및 키 해제 검증
+            var resLost = TargetTrackerEngine.ExecuteMoveUntilReached(
+                cfg,
+                anchor,
+                cache,
+                runtimeVars,
+                shouldCancel: () => false,
+                isPaused: () => false,
+                pauseEvent: null,
+                screenProvider: () => new Mat(400, 640, MatType.CV_8UC3, new Scalar(15, 20, 30)),
+                originOverride: (0, 0),
+                keyDownAction: _ => heldBalance++,
+                keyUpAction: _ => heldBalance--,
+                keyTapAction: _ => { }
+            );
+
+            foreach (var m in cache.Values) m.Dispose();
+
+            if (resLost.Outcome != TrackingOutcome.TargetLost || heldBalance != 0)
+            {
+                Console.WriteLine($"  ❌ [실패] 목표 유실 감지 검증 실패 (Outcome={resLost.Outcome}, HeldBalance={heldBalance})");
+                return false;
+            }
+
+            Console.WriteLine($"  ✔ [통과] v5.5.0-test 목표까지 이동(TargetTrackerEngine) 폐루프 추적, 반전 감지, 끼임 복구({stuckJumpCount}회), 유실 해제 및 2분기 핀 검증 완료 (34개 테스트 완료)");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"  ❌ [예외] 목표까지 이동 테스트 실패: {ex.Message}");
             return false;
         }
     }

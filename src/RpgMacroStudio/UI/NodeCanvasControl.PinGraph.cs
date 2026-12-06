@@ -287,8 +287,16 @@ public partial class NodeCanvasControl
                         hColor2 = Color.FromArgb(45, 52, 110);
                         break;
                     default:
-                        hColor1 = Color.FromArgb(9, 132, 227);
-                        hColor2 = Color.FromArgb(41, 128, 185);
+                        if (node.ActionData?.Type == ActionType.MoveUntilReached)
+                        {
+                            hColor1 = Color.FromArgb(0, 184, 148);
+                            hColor2 = Color.FromArgb(9, 132, 227);
+                        }
+                        else
+                        {
+                            hColor1 = Color.FromArgb(9, 132, 227);
+                            hColor2 = Color.FromArgb(41, 128, 185);
+                        }
                         break;
                 }
             }
@@ -407,6 +415,25 @@ public partial class NodeCanvasControl
                     FillRoundedRectangle(g, mb, mouseBadgeRect, 4);
                     using var sfM = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
                     g.DrawString(act.MouseButton.ToString(), fBadge, Brushes.White, mouseBadgeRect, sfM);
+                }
+                else if (act.Type == ActionType.MoveUntilReached)
+                {
+                    var trk = act.TrackingConfig;
+                    int rangePx = trk?.StopDistancePx ?? 80;
+                    string modeShort = (trk?.MovementPreset ?? TrackingMovementPreset.SideScroller2D) switch
+                    {
+                        TrackingMovementPreset.TopDown4Way => "4Way",
+                        TrackingMovementPreset.TopDown8Way => "8Way",
+                        TrackingMovementPreset.MouseMove => "Mouse",
+                        _ => "2D-LR"
+                    };
+                    float badgeX = Math.Max(node.X + 44, node.X + bodyPadLeft + 24f * fontScale);
+                    float maxBadgeW = Math.Max(60f, node.Width - 118f);
+                    var badgeRect = new RectangleF(badgeX, graphicTop, Math.Min(110f * fontScale, maxBadgeW), 20f * fontScale);
+                    using var tb = new SolidBrush(Color.FromArgb(16, 120, 105));
+                    FillRoundedRectangle(g, tb, badgeRect, 4);
+                    using var sfT = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    g.DrawString($"{modeShort} · {rangePx}px", fBadge, Brushes.White, badgeRect, sfT);
                 }
             }
             else if (node.NodeType == GraphNodeType.KeySequence)
@@ -964,6 +991,10 @@ public partial class NodeCanvasControl
                 newAct.Description = ko ? "상태 전이" : "Change State";
                 newAct.TargetState = _profile.States.FirstOrDefault(s => s != targetState && !MacroEventProfile.IsGlobalState(s)) ?? targetState;
                 break;
+            case ActionType.MoveUntilReached:
+                newAct.TrackingConfig = new TargetTrackingConfig();
+                newAct.Description = ko ? "🎯 목표까지 이동 (2D좌우, 사거리 80px)" : "🎯 Move To Target (2D-LR, Range 80px)";
+                break;
             default:
                 newAct.Description = ko ? "지연 대기" : "Wait";
                 newAct.WaitDurationMs = 500;
@@ -1026,6 +1057,12 @@ public partial class NodeCanvasControl
         cms.Items.Add(ko ? "🔄 새 상태 전환 노드" : "🔄 Change State Node", null, (s, ev) =>
         {
             AddPinGraphActionNode(ActionType.ChangeState, srcNode.StateTag, worldPt, srcNode, srcPin);
+        });
+
+        // 5. 목표까지 이동 (시각 추적) 노드
+        cms.Items.Add(ko ? "🎯 새 목표까지 이동 노드 (도달/실패)" : "🎯 Move To Target Node (Reached/Failed)", null, (s, ev) =>
+        {
+            AddPinGraphActionNode(ActionType.MoveUntilReached, srcNode.StateTag, worldPt, srcNode, srcPin);
         });
 
         cms.Show(this, screenPt);

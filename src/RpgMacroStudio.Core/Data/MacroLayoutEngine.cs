@@ -40,6 +40,13 @@ public static class MacroLayoutEngine
                 {
                     transitions[evt.StateTag].Add(act.TargetState);
                 }
+                else if (act.Type == ActionType.MoveUntilReached && act.TrackingConfig != null)
+                {
+                    if (!string.IsNullOrEmpty(act.TrackingConfig.OnReachedState) && transitions.ContainsKey(act.TrackingConfig.OnReachedState))
+                        transitions[evt.StateTag].Add(act.TrackingConfig.OnReachedState);
+                    if (!string.IsNullOrEmpty(act.TrackingConfig.OnFailedState) && transitions.ContainsKey(act.TrackingConfig.OnFailedState))
+                        transitions[evt.StateTag].Add(act.TrackingConfig.OnFailedState);
+                }
             }
         }
 

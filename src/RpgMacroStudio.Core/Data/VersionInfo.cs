@@ -22,11 +22,31 @@ public record VersionChangeEntry(
 /// </summary>
 public static class VersionInfo
 {
-    public const string CurrentVersion = "5.4.0";
+    public const string CurrentVersion = "5.5.0-test";
     public const string AppName = "RPG 매크로 스튜디오";
 
     public static readonly List<VersionChangeEntry> History = new()
     {
+        new VersionChangeEntry(
+            "5.5.0-test",
+            "2026-12-06",
+            "v5.5.0-test 목표까지 이동(실시간 시각 추적), 캐릭터 기준점 설정 및 사거리 미리보기",
+            "v5.5.0-test Move Until Reached (Visual Target Tracking), Player Anchor & Range Preview",
+            new List<string>
+            {
+                "[목표까지 이동 (MoveUntilReached) 통합 노드] 몬스터 이미지를 화면에서 직접 캡처(다중 등록 및 좌우 반전 포함)하면, 사거리 이내에 도달할 때까지 방향키를 자연스럽게 누름 유지하고 도달 즉시 키를 해제한 뒤 공격을 이어가는 실시간 추적 행동을 추가했습니다.",
+                "[캐릭터 기준점(Anchor) 1회 설정] 상단 툴바(🧭)에서 화면 중앙 고정, 캐릭터 마커/닉네임 이미지 추적, 고정 좌표 3가지 방식 중 하나를 프로필 공통 기준으로 간편하게 설정할 수 있습니다.",
+                "[실시간 사거리 & 감지 미리보기 오버레이] 현재 게임 화면 위에 기준점(파란 십자선), 도달 사거리 원(초록 원), 감지된 목표와 이동 방향 화살표를 겹쳐 보며 슬라이더로 사거리를 직관적으로 조절할 수 있습니다.",
+                "[핀 그래프 도달/실패 2분기 및 도우미 마법사 템플릿] 핀 그래프에서 도달(✔)/실패(✖) 2갈래 출력 핀을 제공하며, 끼임 자동 점프 복구와 도우미 마법사 6번 프리셋('몬스터 추적 후 자동 공격')을 지원합니다."
+            },
+            new List<string>
+            {
+                "[Move Until Reached Composite Action] Capture one or more target images directly from the screen (with horizontal flip support) to continuously hold movement keys until within stop range, cleanly releasing keys upon arrival before executing follow-up attacks.",
+                "[Profile Player Anchor Setup] Configure your character position origin once from the top toolbar (🧭) via Screen Center Fixed, Character Marker Image Tracking, or Fixed Coordinates.",
+                "[Interactive Range & Detection Preview Overlay] Inspect the live screen with blue player crosshair, adjustable green stop-range circle, and detected target direction arrow using a real-time range slider.",
+                "[Pin Graph Reached/Failed Branching & Wizard Preset] Adds dual Reached (✔) / Failed (✖) output branch pins, automatic stuck-jump recovery, and a new Helper Wizard preset for target-tracking hunting."
+            }
+        ),
         new VersionChangeEntry(
             "5.4.0",
             "2026-10-12",

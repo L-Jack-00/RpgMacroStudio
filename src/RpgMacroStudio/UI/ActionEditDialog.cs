@@ -1,5 +1,7 @@
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.IO;
+using System.Threading;
 using System.Windows.Forms;
 using RpgMacroHarness.Data;
 
@@ -13,6 +15,7 @@ public class ActionEditDialog : Form
 {
     public MacroAction ActionData { get; private set; }
     private readonly List<string> _availableStates;
+    private readonly PlayerAnchorConfig? _profileAnchor;
 
     private CustomComboBox _cboActionType = null!;
     private Panel _pnlKey = null!;
@@ -20,6 +23,7 @@ public class ActionEditDialog : Form
     private Panel _pnlMouse = null!;
     private Panel _pnlVariable = null!;
     private Panel _pnlState = null!;
+    private Panel _pnlTracking = null!;
 
     // KeyPress 컨트롤
     private CustomComboBox _cboKey = null!;
@@ -68,10 +72,33 @@ public class ActionEditDialog : Form
     // State 전환 컨트롤
     private CustomComboBox _cboTargetState = null!;
 
-    public ActionEditDialog(MacroAction? existing = null, List<string>? availableStates = null)
+    // MoveUntilReached (목표까지 이동) 컨트롤
+    private ListBox _lstTrackingTargets = null!;
+    private PictureBox _picTrackingPreview = null!;
+    private CustomCheckBox _chkTrackFlip = null!;
+    private NumericUpDown _numTrackAcc = null!;
+    private Label _lblTrackRoi = null!;
+    private CustomComboBox _cboTrackPreset = null!;
+    private CustomComboBox _cboTrackKeyLeft = null!;
+    private CustomComboBox _cboTrackKeyRight = null!;
+    private CustomComboBox _cboTrackKeyUp = null!;
+    private CustomComboBox _cboTrackKeyDown = null!;
+    private TrackBar _sliderStopDist = null!;
+    private NumericUpDown _numStopDist = null!;
+    private NumericUpDown _numTrackTimeout = null!;
+    private CustomComboBox _cboUnstuckKey = null!;
+    private CustomComboBox _cboReachedState = null!;
+    private CustomComboBox _cboFailedState = null!;
+    private CustomCheckBox _chkAbortOnFail = null!;
+    private readonly List<TargetTemplateItem> _workingTemplates = new();
+    private RoiConfig? _workingTrackRoi;
+    private bool _syncingStopDist = false;
+
+    public ActionEditDialog(MacroAction? existing = null, List<string>? availableStates = null, PlayerAnchorConfig? playerAnchor = null)
     {
         ActionData = existing ?? new MacroAction();
         _availableStates = availableStates ?? new List<string> { "전역 (Global)", "기본 상태", "전투 모드", "마을/정비" };
+        _profileAnchor = playerAnchor;
         InitializeComponent();
         LoadActionData();
         AppThemeHelper.ApplyTheme(this, AppSettings.Current.IsDarkMode);
@@ -88,8 +115,8 @@ public class ActionEditDialog : Form
         bool ko = Localization.IsKorean;
 
         Text = ko ? "이벤트 행동(커맨드) 설정" : "Action Command Settings";
-        Size = new Size(540, 530);
-        MinimumSize = new Size(540, 530);
+        Size = new Size(560, 610);
+        MinimumSize = new Size(560, 610);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
@@ -97,14 +124,15 @@ public class ActionEditDialog : Form
         Font = AppFontHelper.GetEmojiFont(9.5f);
 
         var lblType = new Label { Text = ko ? "행동 종류:" : "Action Type:", Left = 20, Top = 20, Width = 85 };
-        _cboActionType = new CustomComboBox { Left = 110, Top = 17, Width = 385, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboActionType = new CustomComboBox { Left = 110, Top = 17, Width = 415, DropDownStyle = ComboBoxStyle.DropDownList };
         _cboActionType.Items.AddRange(new object[]
         {
             ko ? "⌨️ 키보드 키 누름 (KeyPress)" : "⌨️ Keyboard Key Press (KeyPress)",
             ko ? "⏳ 시간 대기 (Wait)" : "⏳ Wait Duration (Wait)",
             ko ? "🖱️ 마우스 클릭 (MouseClick)" : "🖱️ Mouse Click (MouseClick)",
             ko ? "🔢 변수 조작 (VariableControl)" : "🔢 Variable Control (VariableControl)",
-            ko ? "🔄 상태 전환 (ChangeState)" : "🔄 Change State (ChangeState)"
+            ko ? "🔄 상태 전환 (ChangeState)" : "🔄 Change State (ChangeState)",
+            ko ? "🎯 목표까지 이동 (MoveUntilReached)" : "🎯 Move Until Reached (Target Tracking)"
         });
         _cboActionType.SelectedIndexChanged += (s, e) => UpdatePanels();
 
@@ -324,13 +352,205 @@ public class ActionEditDialog : Form
         };
         _pnlState.Controls.AddRange(new Control[] { lblTState, _cboTargetState, lblStateHint });
 
+        // 6. MoveUntilReached (목표까지 이동) Panel
+        _pnlTracking = new Panel { Left = 20, Top = 56, Width = 510, Height = 458, Visible = false };
+
+        var lblTrkTarget = new Label { Text = ko ? "1. 목표 이미지 (다중 등록 가능):" : "1. Target Images (Multi):", Left = 4, Top = 4, Width = 240 };
+        var btnTrkCapture = new Button
+        {
+            Text = ko ? "✂️ 화면 캡처" : "✂️ Capture",
+            Left = 4,
+            Top = 26,
+            Width = 115,
+            Height = 28,
+            BackColor = Color.FromArgb(46, 204, 113),
+            ForeColor = Color.White,
+            Font = new Font(Font, FontStyle.Bold)
+        };
+        btnTrkCapture.Click += (s, e) => CaptureTrackingTargetFromScreen();
+
+        var btnTrkAddFile = new Button
+        {
+            Text = ko ? "📁 파일 추가" : "📁 Add File",
+            Left = 124,
+            Top = 26,
+            Width = 110,
+            Height = 28
+        };
+        btnTrkAddFile.Click += (s, e) => AddTrackingTargetFromFile();
+
+        var btnTrkRemove = new Button
+        {
+            Text = ko ? "🗑️ 삭제" : "🗑️ Delete",
+            Left = 240,
+            Top = 26,
+            Width = 82,
+            Height = 28
+        };
+        btnTrkRemove.Click += (s, e) => RemoveSelectedTrackingTarget();
+
+        _lstTrackingTargets = new ListBox
+        {
+            Left = 4,
+            Top = 58,
+            Width = 390,
+            Height = 56,
+            IntegralHeight = false
+        };
+        _lstTrackingTargets.SelectedIndexChanged += (s, e) => UpdateTrackingThumbnail();
+
+        _picTrackingPreview = new PictureBox
+        {
+            Left = 402,
+            Top = 26,
+            Width = 100,
+            Height = 88,
+            BorderStyle = BorderStyle.FixedSingle,
+            SizeMode = PictureBoxSizeMode.Zoom
+        };
+
+        _chkTrackFlip = new CustomCheckBox
+        {
+            Text = ko ? "좌우 반전 포함" : "Include Flipped",
+            Left = 4,
+            Top = 122,
+            AutoSize = true,
+            Checked = true
+        };
+        var lblTrkAcc = new Label { Text = ko ? "정확도(%):" : "Acc(%):", Left = 148, Top = 124, Width = 72 };
+        _numTrackAcc = new NumericUpDown { Left = 222, Top = 121, Width = 62, Minimum = 40, Maximum = 100, DecimalPlaces = 1, Value = 82 };
+
+        var btnTrkRoi = new Button { Text = ko ? "🎯 탐색 영역" : "🎯 Search ROI", Left = 294, Top = 119, Width = 115, Height = 27 };
+        btnTrkRoi.Click += (s, e) => SelectTrackingRoi();
+
+        _lblTrackRoi = new Label { Text = ko ? "전체 화면" : "Full Screen", Left = 414, Top = 124, Width = 92, AutoEllipsis = true, ForeColor = Color.Gray };
+
+        // 2. 이동 방식 및 키 매핑
+        var lblPreset = new Label { Text = ko ? "2. 이동 방식:" : "2. Move Mode:", Left = 4, Top = 158, Width = 95 };
+        _cboTrackPreset = new CustomComboBox { Left = 102, Top = 155, Width = 245, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboTrackPreset.Items.AddRange(new object[]
+        {
+            ko ? "2D 횡스크롤 (좌/우 이동)" : "2D Side-Scroller (Left/Right)",
+            ko ? "4방향 이동 (상/하/좌/우)" : "4-Way Directional (U/D/L/R)",
+            ko ? "8방향 이동 (대각선 포함)" : "8-Way Diagonal Movement",
+            ko ? "마우스 클릭 이동 (목표 방향)" : "Mouse Click Movement"
+        });
+        _cboTrackPreset.SelectedIndexChanged += (s, e) => UpdateTrackingPresetUi();
+
+        var btnSetArrows = new Button { Text = ko ? "방향키" : "Arrows", Left = 355, Top = 154, Width = 70, Height = 26 };
+        btnSetArrows.Click += (s, e) => ApplyMoveKeyQuickPreset(useWasd: false);
+        var btnSetWasd = new Button { Text = "WASD", Left = 430, Top = 154, Width = 72, Height = 26 };
+        btnSetWasd.Click += (s, e) => ApplyMoveKeyQuickPreset(useWasd: true);
+
+        var lblKL = new Label { Text = "←", Left = 4, Top = 191, Width = 22 };
+        _cboTrackKeyLeft = CreateMoveKeyCombo(28, 188, 96);
+        var lblKR = new Label { Text = "→", Left = 132, Top = 191, Width = 22 };
+        _cboTrackKeyRight = CreateMoveKeyCombo(156, 188, 96);
+        var lblKU = new Label { Text = "↑", Left = 260, Top = 191, Width = 22 };
+        _cboTrackKeyUp = CreateMoveKeyCombo(284, 188, 96);
+        var lblKD = new Label { Text = "↓", Left = 388, Top = 191, Width = 22 };
+        _cboTrackKeyDown = CreateMoveKeyCombo(412, 188, 90);
+
+        // 3. 도달 사거리 + 미리보기 + 기준점 설정
+        var lblDist = new Label { Text = ko ? "3. 도달 사거리(px):" : "3. Stop Range(px):", Left = 4, Top = 228, Width = 122 };
+        _sliderStopDist = new TrackBar { Left = 128, Top = 222, Width = 190, Minimum = 10, Maximum = 600, Value = 80, TickFrequency = 60 };
+        _numStopDist = new NumericUpDown { Left = 324, Top = 225, Width = 66, Minimum = 10, Maximum = 600, Value = 80 };
+        _sliderStopDist.Scroll += (s, e) =>
+        {
+            if (_syncingStopDist) return;
+            _syncingStopDist = true;
+            _numStopDist.Value = _sliderStopDist.Value;
+            _syncingStopDist = false;
+        };
+        _numStopDist.ValueChanged += (s, e) =>
+        {
+            if (_syncingStopDist) return;
+            _syncingStopDist = true;
+            _sliderStopDist.Value = Math.Clamp((int)_numStopDist.Value, 10, 600);
+            _syncingStopDist = false;
+        };
+
+        var btnPreviewRange = new Button
+        {
+            Text = ko ? "👁️ 미리보기" : "👁️ Preview",
+            Left = 396,
+            Top = 222,
+            Width = 106,
+            Height = 30,
+            BackColor = Color.FromArgb(41, 128, 185),
+            ForeColor = Color.White,
+            Font = new Font(Font, FontStyle.Bold)
+        };
+        btnPreviewRange.Click += (s, e) => OpenTrackingPreview();
+
+        // 4. 안전망 (타임아웃, 끼임 점프 키, 기준점)
+        var lblTimeout = new Label { Text = ko ? "최대 추적(ms):" : "Timeout(ms):", Left = 4, Top = 268, Width = 105 };
+        _numTrackTimeout = new NumericUpDown { Left = 112, Top = 265, Width = 78, Minimum = 300, Maximum = 60000, Increment = 500, Value = 3000 };
+
+        var lblUnstuck = new Label { Text = ko ? "끼임 점프키:" : "Unstuck Key:", Left = 200, Top = 268, Width = 88 };
+        _cboUnstuckKey = new CustomComboBox { Left = 290, Top = 265, Width = 92, DropDownStyle = ComboBoxStyle.DropDownList };
+        _cboUnstuckKey.Items.AddRange(new object[] { "None", "Space", "Menu", "C", "V", "Alt", "Up", "W", "ShiftKey" });
+        _cboUnstuckKey.SelectedItem = "Space";
+
+        var btnAnchorSetup = new Button
+        {
+            Text = ko ? "🧭 기준점" : "🧭 Anchor",
+            Left = 396,
+            Top = 263,
+            Width = 106,
+            Height = 28
+        };
+        btnAnchorSetup.Click += (s, e) => OpenPlayerAnchorSettings();
+
+        // 5. 도달 / 실패 분기 설정
+        var lblReached = new Label { Text = ko ? "도달 시 상태 전환:" : "On Reached State:", Left = 4, Top = 310, Width = 128 };
+        _cboReachedState = new CustomComboBox { Left = 136, Top = 307, Width = 366, DropDownStyle = ComboBoxStyle.DropDownList };
+
+        var lblFailed = new Label { Text = ko ? "실패 시 상태 전환:" : "On Failed State:", Left = 4, Top = 348, Width = 128 };
+        _cboFailedState = new CustomComboBox { Left = 136, Top = 345, Width = 366, DropDownStyle = ComboBoxStyle.DropDownList };
+
+        PopulateBranchStateCombo(_cboReachedState, ko ? "(전환 없음 · 다음 행동 계속 실행)" : "(None · Continue Next Action)");
+        PopulateBranchStateCombo(_cboFailedState, ko ? "(전환 없음 · 현재 상태 유지)" : "(None · Stay in Current State)");
+
+        _chkAbortOnFail = new CustomCheckBox
+        {
+            Text = ko ? "실패(유실/타임아웃) 시 이 이벤트의 남은 행동(공격 등) 중단" : "Abort remaining actions (e.g. attack) if target is lost or timed out",
+            Left = 4,
+            Top = 386,
+            AutoSize = true,
+            Checked = true
+        };
+
+        var lblTrackTip = new Label
+        {
+            Text = ko
+                ? "💡 사거리 이내에 도달하면 이동 키를 즉시 해제하고 다음 행동(공격 등)을 실행합니다."
+                : "💡 Automatically releases held keys upon arrival and proceeds to next actions.",
+            Left = 4,
+            Top = 418,
+            Width = 498,
+            Height = 32,
+            ForeColor = Color.Gray
+        };
+
+        _pnlTracking.Controls.AddRange(new Control[]
+        {
+            lblTrkTarget, btnTrkCapture, btnTrkAddFile, btnTrkRemove, _lstTrackingTargets, _picTrackingPreview,
+            _chkTrackFlip, lblTrkAcc, _numTrackAcc, btnTrkRoi, _lblTrackRoi,
+            lblPreset, _cboTrackPreset, btnSetArrows, btnSetWasd,
+            lblKL, _cboTrackKeyLeft, lblKR, _cboTrackKeyRight, lblKU, _cboTrackKeyUp, lblKD, _cboTrackKeyDown,
+            lblDist, _sliderStopDist, _numStopDist, btnPreviewRange,
+            lblTimeout, _numTrackTimeout, lblUnstuck, _cboUnstuckKey, btnAnchorSetup,
+            lblReached, _cboReachedState, lblFailed, _cboFailedState, _chkAbortOnFail, lblTrackTip
+        });
+
         // 하단 확인 / 취소 버튼
         var btnOk = new Button
         {
             Text = ko ? "확인" : "OK",
             DialogResult = DialogResult.OK,
-            Left = 300,
-            Top = 415,
+            Left = 330,
+            Top = 524,
             Width = 95,
             Height = 35,
             BackColor = Color.FromArgb(52, 152, 219),
@@ -343,8 +563,8 @@ public class ActionEditDialog : Form
         {
             Text = ko ? "취소" : "Cancel",
             DialogResult = DialogResult.Cancel,
-            Left = 405,
-            Top = 415,
+            Left = 435,
+            Top = 524,
             Width = 90,
             Height = 35
         };
@@ -352,7 +572,7 @@ public class ActionEditDialog : Form
         Controls.AddRange(new Control[]
         {
             lblType, _cboActionType,
-            _pnlKey, _pnlWait, _pnlMouse, _pnlVariable, _pnlState,
+            _pnlKey, _pnlWait, _pnlMouse, _pnlVariable, _pnlState, _pnlTracking,
             btnOk, btnCancel
         });
 
@@ -362,6 +582,29 @@ public class ActionEditDialog : Form
         AppThemeHelper.ApplyTheme(this, AppSettings.Current.IsDarkMode);
     }
 
+    private CustomComboBox CreateMoveKeyCombo(int left, int top, int width)
+    {
+        var cbo = new CustomComboBox { Left = left, Top = top, Width = width, DropDownStyle = ComboBoxStyle.DropDownList };
+        string[] commonKeys = { "Left", "Right", "Up", "Down", "A", "D", "W", "S", "J", "L", "I", "K", "NumPad4", "NumPad6", "NumPad8", "NumPad2" };
+        foreach (var k in commonKeys) cbo.Items.Add(k);
+        foreach (var k in Enum.GetNames(typeof(Keys)))
+        {
+            if (!cbo.Items.Contains(k)) cbo.Items.Add(k);
+        }
+        return cbo;
+    }
+
+    private void PopulateBranchStateCombo(CustomComboBox cbo, string noneLabel)
+    {
+        cbo.Items.Clear();
+        cbo.Items.Add(noneLabel);
+        foreach (var st in _availableStates)
+        {
+            if (!MacroEventProfile.IsGlobalState(st)) cbo.Items.Add(st);
+        }
+        cbo.SelectedIndex = 0;
+    }
+
     private void UpdatePanels()
     {
         _pnlKey.Visible = _cboActionType.SelectedIndex == 0;
@@ -369,6 +612,217 @@ public class ActionEditDialog : Form
         _pnlMouse.Visible = _cboActionType.SelectedIndex == 2;
         _pnlVariable.Visible = _cboActionType.SelectedIndex == 3;
         _pnlState.Visible = _cboActionType.SelectedIndex == 4;
+        _pnlTracking.Visible = _cboActionType.SelectedIndex == 5;
+    }
+
+    private void UpdateTrackingPresetUi()
+    {
+        int idx = _cboTrackPreset.SelectedIndex;
+        bool useKeyboard = idx != 3;
+        bool useVertical = idx == 1 || idx == 2;
+        _cboTrackKeyLeft.Enabled = useKeyboard;
+        _cboTrackKeyRight.Enabled = useKeyboard;
+        _cboTrackKeyUp.Enabled = useKeyboard && useVertical;
+        _cboTrackKeyDown.Enabled = useKeyboard && useVertical;
+    }
+
+    private void ApplyMoveKeyQuickPreset(bool useWasd)
+    {
+        _cboTrackKeyLeft.SelectedItem = useWasd ? "A" : "Left";
+        _cboTrackKeyRight.SelectedItem = useWasd ? "D" : "Right";
+        _cboTrackKeyUp.SelectedItem = useWasd ? "W" : "Up";
+        _cboTrackKeyDown.SelectedItem = useWasd ? "S" : "Down";
+    }
+
+    private void CaptureTrackingTargetFromScreen()
+    {
+        Hide();
+        Thread.Sleep(250);
+        try
+        {
+            using var roiForm = new RoiSelectorForm();
+            if (roiForm.ShowDialog() == DialogResult.OK && roiForm.SelectedRoi.Width >= 4 && roiForm.SelectedRoi.Height >= 4)
+            {
+                var r = roiForm.SelectedRoi;
+                using var bmp = new Bitmap(r.Width, r.Height);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                }
+                using var ms = new MemoryStream();
+                bmp.Save(ms, ImageFormat.Png);
+                string base64 = Convert.ToBase64String(ms.ToArray());
+                int idx = _workingTemplates.Count + 1;
+                string label = Localization.IsKorean
+                    ? $"캡처 목표 #{idx} ({r.Width}x{r.Height})"
+                    : $"Captured Target #{idx} ({r.Width}x{r.Height})";
+
+                _workingTemplates.Add(new TargetTemplateItem { Name = label, ImageBase64 = base64 });
+                RefreshTrackingTargetList(_workingTemplates.Count - 1);
+            }
+        }
+        finally
+        {
+            Show();
+            Activate();
+        }
+    }
+
+    private void AddTrackingTargetFromFile()
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Filter = "Image Files (*.png;*.jpg;*.bmp)|*.png;*.jpg;*.bmp|All Files (*.*)|*.*",
+            Multiselect = true
+        };
+        if (dlg.ShowDialog(this) == DialogResult.OK)
+        {
+            foreach (var file in dlg.FileNames)
+            {
+                string? base64 = null;
+                try { base64 = Convert.ToBase64String(File.ReadAllBytes(file)); } catch { }
+                _workingTemplates.Add(new TargetTemplateItem
+                {
+                    Name = Path.GetFileName(file),
+                    ImagePath = file,
+                    ImageBase64 = base64
+                });
+            }
+            RefreshTrackingTargetList(_workingTemplates.Count - 1);
+        }
+    }
+
+    private void RemoveSelectedTrackingTarget()
+    {
+        int idx = _lstTrackingTargets.SelectedIndex;
+        if (idx < 0 || idx >= _workingTemplates.Count) return;
+        _workingTemplates.RemoveAt(idx);
+        RefreshTrackingTargetList(Math.Min(idx, _workingTemplates.Count - 1));
+    }
+
+    private void RefreshTrackingTargetList(int selectIdx)
+    {
+        _lstTrackingTargets.Items.Clear();
+        for (int i = 0; i < _workingTemplates.Count; i++)
+        {
+            _lstTrackingTargets.Items.Add($"{i + 1}. {_workingTemplates[i].Name}");
+        }
+        if (selectIdx >= 0 && selectIdx < _lstTrackingTargets.Items.Count)
+        {
+            _lstTrackingTargets.SelectedIndex = selectIdx;
+        }
+        UpdateTrackingThumbnail();
+    }
+
+    private void UpdateTrackingThumbnail()
+    {
+        int idx = _lstTrackingTargets.SelectedIndex;
+        _picTrackingPreview.Image?.Dispose();
+        _picTrackingPreview.Image = null;
+        if (idx < 0 || idx >= _workingTemplates.Count) return;
+
+        var item = _workingTemplates[idx];
+        try
+        {
+            if (!string.IsNullOrEmpty(item.ImageBase64))
+            {
+                using var ms = new MemoryStream(Convert.FromBase64String(item.ImageBase64));
+                using var img = Image.FromStream(ms);
+                _picTrackingPreview.Image = new Bitmap(img);
+            }
+            else if (!string.IsNullOrEmpty(item.ImagePath) && File.Exists(item.ImagePath))
+            {
+                using var img = Image.FromFile(item.ImagePath);
+                _picTrackingPreview.Image = new Bitmap(img);
+            }
+        }
+        catch { }
+    }
+
+    private void SelectTrackingRoi()
+    {
+        Hide();
+        Thread.Sleep(250);
+        try
+        {
+            using var roiForm = new RoiSelectorForm();
+            if (roiForm.ShowDialog() == DialogResult.OK)
+            {
+                var r = roiForm.SelectedRoi;
+                _workingTrackRoi = new RoiConfig { X = r.X, Y = r.Y, Width = r.Width, Height = r.Height };
+                _lblTrackRoi.Text = $"{r.Width}x{r.Height}";
+            }
+        }
+        finally
+        {
+            Show();
+            Activate();
+        }
+    }
+
+    private TargetTrackingConfig BuildWorkingTrackingConfig()
+    {
+        return new TargetTrackingConfig
+        {
+            TargetTemplates = _workingTemplates.Select(t => new TargetTemplateItem
+            {
+                Name = t.Name,
+                ImagePath = t.ImagePath,
+                ImageBase64 = t.ImageBase64
+            }).ToList(),
+            AllowFlipHorizontal = _chkTrackFlip.Checked,
+            AccuracyPercent = (double)_numTrackAcc.Value,
+            SearchRoi = _workingTrackRoi,
+            MovementPreset = (TrackingMovementPreset)Math.Clamp(_cboTrackPreset.SelectedIndex, 0, 3),
+            KeyLeft = _cboTrackKeyLeft.SelectedItem?.ToString() ?? "Left",
+            KeyRight = _cboTrackKeyRight.SelectedItem?.ToString() ?? "Right",
+            KeyUp = _cboTrackKeyUp.SelectedItem?.ToString() ?? "Up",
+            KeyDown = _cboTrackKeyDown.SelectedItem?.ToString() ?? "Down",
+            StopDistancePx = (int)_numStopDist.Value,
+            MaxDurationMs = (int)_numTrackTimeout.Value,
+            UnstuckKey = _cboUnstuckKey.SelectedItem?.ToString() ?? "Space",
+            OnReachedState = _cboReachedState.SelectedIndex > 0 ? _cboReachedState.SelectedItem?.ToString() : null,
+            OnFailedState = _cboFailedState.SelectedIndex > 0 ? _cboFailedState.SelectedItem?.ToString() : null,
+            AbortEventOnFailed = _chkAbortOnFail.Checked
+        };
+    }
+
+    private void OpenTrackingPreview()
+    {
+        var cfg = BuildWorkingTrackingConfig();
+        var anchor = _profileAnchor ?? new PlayerAnchorConfig();
+        Hide();
+        Thread.Sleep(250);
+        try
+        {
+            using var preview = new TrackingPreviewDialog(cfg, anchor);
+            if (preview.ShowDialog() == DialogResult.OK)
+            {
+                _numStopDist.Value = Math.Clamp(preview.AdjustedStopDistancePx, 10, 600);
+            }
+        }
+        finally
+        {
+            Show();
+            Activate();
+        }
+    }
+
+    private void OpenPlayerAnchorSettings()
+    {
+        using var dlg = new PlayerAnchorDialog(_profileAnchor);
+        if (dlg.ShowDialog(this) == DialogResult.OK && _profileAnchor != null)
+        {
+            _profileAnchor.Mode = dlg.AnchorConfig.Mode;
+            _profileAnchor.OffsetX = dlg.AnchorConfig.OffsetX;
+            _profileAnchor.OffsetY = dlg.AnchorConfig.OffsetY;
+            _profileAnchor.FixedX = dlg.AnchorConfig.FixedX;
+            _profileAnchor.FixedY = dlg.AnchorConfig.FixedY;
+            _profileAnchor.MarkerImagePath = dlg.AnchorConfig.MarkerImagePath;
+            _profileAnchor.MarkerImageBase64 = dlg.AnchorConfig.MarkerImageBase64;
+            _profileAnchor.MarkerAccuracyPercent = dlg.AnchorConfig.MarkerAccuracyPercent;
+            _profileAnchor.MarkerSearchRoi = dlg.AnchorConfig.MarkerSearchRoi;
+        }
     }
 
     private void UpdateMouseSubPanels()
@@ -458,6 +912,7 @@ public class ActionEditDialog : Form
             ActionType.MouseClick => 2,
             ActionType.VariableControl => 3,
             ActionType.ChangeState => 4,
+            ActionType.MoveUntilReached => 5,
             _ => 0
         };
 
@@ -511,6 +966,53 @@ public class ActionEditDialog : Form
         if (_cboTargetState.Items.Contains(ActionData.TargetState))
             _cboTargetState.SelectedItem = ActionData.TargetState;
 
+        // MoveUntilReached
+        var trk = ActionData.TrackingConfig ?? new TargetTrackingConfig();
+        _workingTemplates.Clear();
+        if (trk.TargetTemplates != null)
+        {
+            foreach (var t in trk.TargetTemplates)
+            {
+                _workingTemplates.Add(new TargetTemplateItem { Name = t.Name, ImagePath = t.ImagePath, ImageBase64 = t.ImageBase64 });
+            }
+        }
+        RefreshTrackingTargetList(_workingTemplates.Count > 0 ? 0 : -1);
+        _chkTrackFlip.Checked = trk.AllowFlipHorizontal;
+        _numTrackAcc.Value = (decimal)Math.Clamp(trk.AccuracyPercent, 40.0, 100.0);
+        _workingTrackRoi = trk.SearchRoi;
+        _lblTrackRoi.Text = trk.SearchRoi != null
+            ? $"{trk.SearchRoi.Width}x{trk.SearchRoi.Height}"
+            : (Localization.IsKorean ? "전체 화면" : "Full Screen");
+
+        _cboTrackPreset.SelectedIndex = Math.Clamp((int)trk.MovementPreset, 0, 3);
+        _cboTrackKeyLeft.SelectedItem = trk.KeyLeft ?? "Left";
+        _cboTrackKeyRight.SelectedItem = trk.KeyRight ?? "Right";
+        _cboTrackKeyUp.SelectedItem = trk.KeyUp ?? "Up";
+        _cboTrackKeyDown.SelectedItem = trk.KeyDown ?? "Down";
+        if (_cboTrackKeyLeft.SelectedIndex < 0) _cboTrackKeyLeft.SelectedItem = "Left";
+        if (_cboTrackKeyRight.SelectedIndex < 0) _cboTrackKeyRight.SelectedItem = "Right";
+        if (_cboTrackKeyUp.SelectedIndex < 0) _cboTrackKeyUp.SelectedItem = "Up";
+        if (_cboTrackKeyDown.SelectedIndex < 0) _cboTrackKeyDown.SelectedItem = "Down";
+
+        _numStopDist.Value = Math.Clamp(trk.StopDistancePx, 10, 600);
+        _sliderStopDist.Value = (int)_numStopDist.Value;
+        _numTrackTimeout.Value = Math.Clamp(trk.MaxDurationMs, 300, 60000);
+        _cboUnstuckKey.SelectedItem = string.IsNullOrWhiteSpace(trk.UnstuckKey) ? "None" : trk.UnstuckKey;
+        if (_cboUnstuckKey.SelectedIndex < 0) _cboUnstuckKey.SelectedItem = "Space";
+
+        if (!string.IsNullOrWhiteSpace(trk.OnReachedState) && _cboReachedState.Items.Contains(trk.OnReachedState))
+            _cboReachedState.SelectedItem = trk.OnReachedState;
+        else
+            _cboReachedState.SelectedIndex = 0;
+
+        if (!string.IsNullOrWhiteSpace(trk.OnFailedState) && _cboFailedState.Items.Contains(trk.OnFailedState))
+            _cboFailedState.SelectedItem = trk.OnFailedState;
+        else
+            _cboFailedState.SelectedIndex = 0;
+
+        _chkAbortOnFail.Checked = trk.AbortEventOnFailed;
+        UpdateTrackingPresetUi();
+
         UpdatePanels();
         UpdateMouseSubPanels();
     }
@@ -525,6 +1027,7 @@ public class ActionEditDialog : Form
             2 => ActionType.MouseClick,
             3 => ActionType.VariableControl,
             4 => ActionType.ChangeState,
+            5 => ActionType.MoveUntilReached,
             _ => ActionType.KeyPress
         };
 
@@ -646,6 +1149,21 @@ public class ActionEditDialog : Form
             case ActionType.ChangeState:
                 ActionData.TargetState = _cboTargetState.SelectedItem?.ToString() ?? "기본 상태";
                 ActionData.Description = $"🔄 상태 전환 ➔ [{ActionData.TargetState}]";
+                break;
+
+            case ActionType.MoveUntilReached:
+                ActionData.TrackingConfig = BuildWorkingTrackingConfig();
+                string presetTag = ActionData.TrackingConfig.MovementPreset switch
+                {
+                    TrackingMovementPreset.TopDown4Way => ko ? "4방향" : "4-Way",
+                    TrackingMovementPreset.TopDown8Way => ko ? "8방향" : "8-Way",
+                    TrackingMovementPreset.MouseMove => ko ? "마우스" : "Mouse",
+                    _ => ko ? "2D좌우" : "2D-LR"
+                };
+                int tplCount = ActionData.TrackingConfig.TargetTemplates.Count;
+                ActionData.Description = ko
+                    ? $"🎯 목표까지 이동 ({presetTag}, 사거리 {ActionData.TrackingConfig.StopDistancePx}px, 이미지 {tplCount}개)"
+                    : $"🎯 Move To Target ({presetTag}, Range {ActionData.TrackingConfig.StopDistancePx}px, {tplCount} img)";
                 break;
         }
     }

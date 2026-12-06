@@ -15,9 +15,9 @@
     <Copyright>Copyright © 2026 L. Jack. All rights reserved.</Copyright>
     <NeutralLanguage>ko-KR</NeutralLanguage>
 
-    <Version>5.4.0</Version>
-    <AssemblyVersion>5.4.0</AssemblyVersion>
-    <FileVersion>5.4.0</FileVersion>
+    <Version>5.5.0-test</Version>
+    <AssemblyVersion>5.5.0</AssemblyVersion>
+    <FileVersion>5.5.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>

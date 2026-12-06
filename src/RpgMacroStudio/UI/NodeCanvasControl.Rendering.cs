@@ -788,6 +788,21 @@ public partial class NodeCanvasControl
                             };
                             g.DrawString($"{act.VariableName} {opStr} {act.VariableValue}", fontChipBold, IsDarkMode ? Brushes.Orange : Brushes.DarkOrange, contentX, centerY - 7);
                         }
+                        else if (act.Type == ActionType.MoveUntilReached)
+                        {
+                            var badgeRect = new RectangleF(contentX, centerY - 9, 36, 18);
+                            using (var trkBrush = new SolidBrush(Color.FromArgb(0, 148, 128)))
+                            {
+                                FillRoundedRectangle(g, trkBrush, badgeRect, 3);
+                            }
+                            g.DrawString("추적", fontBadge, Brushes.White, badgeRect.X + 6, badgeRect.Y + 2);
+                            contentX += 42;
+
+                            var trk = act.TrackingConfig;
+                            int distPx = trk?.StopDistancePx ?? 80;
+                            int tplCnt = trk?.TargetTemplates?.Count ?? 0;
+                            g.DrawString($"사거리 {distPx}px · 이미지 {tplCnt}개", fontChipBold, IsDarkMode ? Brushes.MediumAquamarine : Brushes.Teal, contentX, centerY - 7);
+                        }
                         else
                         {
                             string summary = ac.Action.Description;

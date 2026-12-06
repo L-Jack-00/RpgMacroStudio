@@ -562,7 +562,7 @@ def check_unified_project(base_dir):
     fixed_dialog_files = [
         "GetStartedDialog.cs", "TemplateWizardDialog.cs", "SettingsForm.cs",
         "EventEditDialog.cs", "TriggerEditDialog.cs", "ActionEditDialog.cs", "ChangelogDialog.cs",
-        "AiApplyOptionDialog.cs"
+        "AiApplyOptionDialog.cs", "PlayerAnchorDialog.cs", "TrackingPreviewDialog.cs"
     ]
     for df in fixed_dialog_files:
         df_path = os.path.join(src_dir, "RpgMacroStudio", "UI", df)
@@ -842,7 +842,7 @@ def check_unified_project(base_dir):
 
 def main():
     compact = "--compact" in sys.argv or "-c" in sys.argv or "--summary" in sys.argv
-    base_dir = r"C:\Users\SBK\.gemini\antigravity\scratch\RpgMacroStudio"
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     rep = check_unified_project(base_dir)
 
     all_passed = True

@@ -22,7 +22,7 @@ def get_current_version(root):
     return "3.1.3"
 
 def main():
-    root = r"C:\Users\SBK\.gemini\antigravity\scratch\RpgMacroStudio"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     parent = os.path.dirname(root)
     release_dir = os.path.join(root, "release")
     dist_dir = os.path.join(parent, "RpgMacroStudio_Dist")

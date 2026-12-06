@@ -66,7 +66,73 @@ public enum ActionType
     Wait,            // 대기 (지연)
     MouseClick,      // 마우스 클릭 (좌표 or 이미지 탐색)
     VariableControl, // 변수/스위치 연산 (값 대입, 더하기, 빼기)
-    ChangeState      // 상태 전환 (예: "전투" -> "마을")
+    ChangeState,     // 상태 전환 (예: "전투" -> "마을")
+    MoveUntilReached // 목표 이미지까지 실시간 이동 (시각 추적)
+}
+
+public enum PlayerAnchorMode
+{
+    ScreenCenter,    // 화면 중앙 고정 (오프셋 보정 지원)
+    ImageMarker,     // 캐릭터 닉네임/HP바/미니맵 마커 이미지 추적
+    FixedCoordinate  // 고정 화면 좌표 지정
+}
+
+public class PlayerAnchorConfig
+{
+    public PlayerAnchorMode Mode { get; set; } = PlayerAnchorMode.ScreenCenter;
+    public int OffsetX { get; set; } = 0;
+    public int OffsetY { get; set; } = 0;
+    public int FixedX { get; set; } = 960;
+    public int FixedY { get; set; } = 540;
+
+    // 이미지/마커 추적 모드 설정
+    public string? MarkerImagePath { get; set; }
+    public string? MarkerImageBase64 { get; set; }
+    public double MarkerAccuracyPercent { get; set; } = 85.0;
+    public RoiConfig? MarkerSearchRoi { get; set; }
+}
+
+public enum TrackingMovementPreset
+{
+    SideScroller2D, // 2D 횡스크롤 (좌/우 이동)
+    TopDown4Way,    // 4방향 이동 (상/하/좌/우)
+    TopDown8Way,    // 8방향 대각선 동시 이동
+    MouseMove       // 목표 방향 마우스 클릭 이동
+}
+
+public class TargetTemplateItem
+{
+    public string Name { get; set; } = "목표 이미지";
+    public string? ImagePath { get; set; }
+    public string? ImageBase64 { get; set; }
+}
+
+public class TargetTrackingConfig
+{
+    public List<TargetTemplateItem> TargetTemplates { get; set; } = new();
+    public bool AllowFlipHorizontal { get; set; } = true;
+    public double AccuracyPercent { get; set; } = 82.0;
+    public RoiConfig? SearchRoi { get; set; }
+
+    public TrackingMovementPreset MovementPreset { get; set; } = TrackingMovementPreset.SideScroller2D;
+    public string KeyLeft { get; set; } = "Left";
+    public string KeyRight { get; set; } = "Right";
+    public string KeyUp { get; set; } = "Up";
+    public string KeyDown { get; set; } = "Down";
+
+    public int StopDistancePx { get; set; } = 80;
+    public int VerticalTolerancePx { get; set; } = 120;
+    public int MaxDurationMs { get; set; } = 3000;
+    public int TargetLostGraceMs { get; set; } = 300;
+    public int StuckCheckMs { get; set; } = 1000;
+    public int StuckMinProgressPx { get; set; } = 12;
+    public string UnstuckKey { get; set; } = "Space";
+    public int TickIntervalMs { get; set; } = 40;
+
+    // 도달 성공 / 실패 시 상태 전이 및 후속 행동 제어
+    public string? OnReachedState { get; set; }
+    public string? OnFailedState { get; set; }
+    public bool AbortEventOnFailed { get; set; } = true;
 }
 
 public enum KeyStrokeMode
@@ -137,6 +203,9 @@ public class MacroAction
 
     // 5. 상태 전환 설정 (ChangeState)
     public string TargetState { get; set; } = "기본 상태";
+
+    // 6. 목표까지 이동 설정 (MoveUntilReached)
+    public TargetTrackingConfig? TrackingConfig { get; set; }
 }
 
 /// <summary>
@@ -366,6 +435,11 @@ public class MacroEventProfile
 
         return name;
     }
+
+    /// <summary>
+    /// 프로필 공통 캐릭터 기준점(Anchor) 설정 (목표까지 이동 액션의 원점)
+    /// </summary>
+    public PlayerAnchorConfig PlayerAnchor { get; set; } = new();
 
     /// <summary>
     /// 전역 변수 저장소 (변수 이름 -> 값)

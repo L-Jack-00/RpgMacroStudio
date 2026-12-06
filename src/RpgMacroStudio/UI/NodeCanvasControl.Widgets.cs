@@ -469,6 +469,11 @@ public partial class NodeCanvasControl
                 AddPinGraphActionNode(ActionType.ChangeState, SelectedState, worldPt);
             });
 
+            cms.Items.Add(ko ? "🎯 새 목표까지 이동 노드 추가" : "🎯 Add Move To Target Node", null, (s, ev) =>
+            {
+                AddPinGraphActionNode(ActionType.MoveUntilReached, SelectedState, worldPt);
+            });
+
             cms.Items.Add(new ToolStripSeparator());
 
             cms.Items.Add(ko ? "📥 노드/이벤트 붙여넣기 (Ctrl+V)" : "📥 Paste (Ctrl+V)", null, (s, ev) =>
